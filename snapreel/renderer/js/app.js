@@ -3,7 +3,7 @@
  * Handles: toolbar tools, background modal, resolution modal, export modal, playback, keyboard shortcuts.
  */
 
-import { State, bus, setBackground, setResolution, setPlayhead, splitClip, getClipById, addClip, uid } from './state.js'
+import { State, bus, setBackground, setResolution, setPlayhead, splitClip, removeClip, getClipById, addClip, uid, setBeatMarkers } from './state.js'
 import { TEMPLATES, getTemplateSlots } from './templates.js'
 import * as CM           from './canvas-manager.js'
 import * as TL           from './timeline.js'
@@ -13,6 +13,11 @@ import * as Animator     from './animator.js'
 import * as AudioEngine  from './audio-engine.js'
 import * as ExportEngine from './export-engine.js'
 import * as UndoManager  from './undo-manager.js'
+import { detectSilence, detectBeats } from './audio-analysis.js'
+import * as TalkingScene   from './talking-scene.js'
+import * as AIAvatar       from './ai-avatar.js'
+import * as ShortsDetector from './shorts-detector.js'
+import * as BgRemove       from './bg-remove.js'
 
 // ── Bootstrap ────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
@@ -45,6 +50,9 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-load')?.addEventListener('click', openProject)
   bindTemplatesModal()
   bindCaptionsModal()
+  bindAutoCutModal()
+  bindSafeZonesModal()
+  bindMasterVolume()
   bindHistoryPanel()
 
   // Keep version history list in sync
@@ -61,7 +69,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Auto-save on window close; auto-load last session on startup
   _initAutosave()
+
+  TalkingScene.init()
+  AIAvatar.init()
+  ShortsDetector.init()
+  BgRemove.init()
+  bindCanvasControls()
+
+  // Empty state CTA
+  document.getElementById('btn-empty-import')?.addEventListener('click', () => {
+    document.getElementById('btn-import')?.click()
+  })
+  bus.on('tracks:changed', _updateEmptyState)
+  _updateEmptyState()
 })
+
+function _updateEmptyState() {
+  const hasClips = State.tracks.some(t => t.clips.length > 0)
+  document.getElementById('empty-state')?.classList.toggle('hidden', hasClips)
+}
 
 // ── Toolbar ───────────────────────────────────────────────────────────────────
 let activeTool    = 'select'
@@ -83,6 +109,57 @@ function bindToolbar() {
   // Preview / play
   document.getElementById('btn-preview').addEventListener('click', togglePlay)
   document.getElementById('tl-btn-play').addEventListener('click', togglePlay)
+
+  // "More" overflow dropdown
+  const moreDropdown = document.getElementById('tb-more-dropdown')
+  document.getElementById('btn-more-toggle')?.addEventListener('click', e => {
+    e.stopPropagation()
+    moreDropdown?.classList.toggle('open')
+  })
+  document.addEventListener('click', () => moreDropdown?.classList.remove('open'))
+  document.getElementById('tb-more-menu')?.addEventListener('click', () => {
+    moreDropdown?.classList.remove('open')
+  })
+}
+
+// ── Canvas controls ───────────────────────────────────────────────────────────
+function bindCanvasControls() {
+  const slider = document.getElementById('cc-zoom-slider')
+  const pctLbl = document.getElementById('cc-zoom-pct')
+
+  slider?.addEventListener('input', () => {
+    const pct = parseInt(slider.value, 10)
+    CM.setZoom(pct / 100)
+    if (pctLbl) pctLbl.textContent = pct + '%'
+  })
+
+  document.getElementById('cc-zoom-out')?.addEventListener('click', () => {
+    const cur  = Math.round(CM.getScale() * 100)
+    const next = Math.max(10, Math.round((cur - 10) / 5) * 5)
+    CM.setZoom(next / 100)
+  })
+
+  document.getElementById('cc-zoom-in')?.addEventListener('click', () => {
+    const cur  = Math.round(CM.getScale() * 100)
+    const next = Math.min(300, Math.round((cur + 10) / 5) * 5)
+    CM.setZoom(next / 100)
+  })
+
+  document.getElementById('cc-fit')?.addEventListener('click', () => CM.fitToScreen())
+
+  document.getElementById('cc-center')?.addEventListener('click', () => CM.centerCanvas())
+
+  const safeBtn = document.getElementById('cc-safezone')
+  const SZ_MODES  = [null, 'tiktok', 'youtube', 'instagram']
+  const SZ_LABELS = { null: '📐 Safe Zone', tiktok: '📐 TikTok', youtube: '📐 YouTube', instagram: '📐 IG Reels' }
+  safeBtn?.addEventListener('click', () => {
+    const cur  = CM.getSafeZoneMode()
+    const idx  = SZ_MODES.indexOf(cur)
+    const next = SZ_MODES[(idx + 1) % SZ_MODES.length]
+    CM.setSafeZone(next)
+    safeBtn.textContent = SZ_LABELS[String(next)] ?? '📐 Safe Zone'
+    safeBtn.classList.toggle('active', next !== null)
+  })
 }
 
 function activateTool(tool) {
@@ -124,6 +201,8 @@ function startPlay() {
   State.isPlaying  = true
   playStartT       = performance.now()
   playStartHead    = State.playhead
+  document.getElementById('app').classList.add('playing')
+  document.getElementById('canvas-preview-badge')?.classList.remove('hidden')
 
   // Phase 3: snapshot resting states, snap future objects to "from" state
   triggeredAnims.clear()
@@ -137,7 +216,7 @@ function startPlay() {
   }
 
   CM.startPlayback(t => Animator.applyLiveCrossfade(t))
-  AudioEngine.startPlayback(State.playhead)
+  AudioEngine.startPlayback(State.playhead, State.tracks)
 
   const advanceHead = () => {
     const elapsed = (performance.now() - playStartT) / 1000
@@ -175,6 +254,8 @@ function stopPlay() {
   Animator.resetToOriginals()
   triggeredAnims.clear()
 
+  document.getElementById('app').classList.remove('playing')
+  document.getElementById('canvas-preview-badge')?.classList.add('hidden')
   const ico  = document.getElementById('preview-ico')
   const btn2 = document.getElementById('tl-btn-play')
   if (ico)  ico.textContent  = '▶'
@@ -200,9 +281,10 @@ function _serializeProject() {
     version:  '1.0',
     savedAt:  new Date().toISOString(),
     state:    {
-      project: State.project,
-      assets:  State.assets,
-      tracks:  State.tracks,
+      project:       State.project,
+      assets:        State.assets,
+      tracks:        State.tracks,
+      talkingScene:  State.talkingScene,
     },
     objects: CM.captureObjects(),
   })
@@ -253,9 +335,19 @@ async function loadProjectFromData(json) {
   if (playRafId) stopPlay()
 
   Object.assign(State.project, data.state.project)
-  State.assets  = data.state.assets
-  State.tracks  = data.state.tracks
+  State.assets       = data.state.assets
+  State.tracks       = data.state.tracks
+  State.talkingScene = data.state.talkingScene ?? {
+    enabled: false, layout: 'speaker-left', speakerClipId: null, captionTrackId: null,
+  }
   State.playhead = 0
+
+  // Normalize track flags added in v2 (missing in older project files)
+  for (const t of State.tracks) {
+    if (t.locked     === undefined) t.locked     = false
+    if (t.hidden     === undefined) t.hidden      = false
+    if (t.background === undefined) t.background  = false
+  }
 
   await CM.restoreObjects(data.objects || {}, State.assets, State.tracks)
   AudioEngine.syncToState(State.tracks, State.assets)
@@ -303,6 +395,9 @@ function bindTemplatesModal() {
   modal.querySelectorAll('.modal-x').forEach(btn => btn.addEventListener('click', () => modal.classList.add('hidden')))
   modal.addEventListener('click', e => { if (e.target === modal) modal.classList.add('hidden') })
 
+  // Allow the asset panel Templates tab to trigger apply via bus
+  bus.on('templates:apply', tmpl => _applyTemplateWithFill(tmpl))
+
   // ── Built-in template cards ──
   const grid = document.getElementById('template-grid')
   TEMPLATES.forEach(tmpl => grid.appendChild(_makeTemplateCard(tmpl, false)))
@@ -342,10 +437,13 @@ function _applyTemplateWithFill(tmpl) {
   const slots     = getTemplateSlots(tmpl.data)
 
   if (slots.length === 0) {
-    // No slots — load directly
+    // No slots — load directly, but keep user's imported assets
     modal.classList.add('hidden')
     if (playRafId) stopPlay()
-    loadProjectFromData(JSON.stringify(tmpl.data))
+    const savedAssets = [...State.assets]
+    await loadProjectFromData(JSON.stringify(tmpl.data))
+    State.assets = savedAssets
+    bus.emit('assets:changed', State.assets)
     return
   }
 
@@ -382,7 +480,11 @@ function _applyTemplateWithFill(tmpl) {
     })
 
     if (playRafId) stopPlay()
+    const savedAssets = [...State.assets]
     await loadProjectFromData(JSON.stringify(data))
+    // Restore user's imported assets — template application must not clear the asset panel
+    State.assets = savedAssets
+    bus.emit('assets:changed', State.assets)
   })
 }
 
@@ -409,6 +511,7 @@ function _deleteUserTemplate(id) {
   const list = _loadUserTemplates().filter(t => t.id !== id)
   _saveUserTemplates(list)
   _renderUserTemplateGrid()
+  bus.emit('templates:changed')
 }
 
 function _saveAsTemplate() {
@@ -452,6 +555,7 @@ function _saveAsTemplate() {
   list.push(tmpl)
   _saveUserTemplates(list)
   _renderUserTemplateGrid()
+  bus.emit('templates:changed')
   modal.classList.remove('hidden')   // re-open to show the new template
 }
 
@@ -533,6 +637,26 @@ function bindResolutionModal() {
     setResolution(w, h)
     modal.classList.add('hidden')
   })
+
+  // Auto-Reframe buttons — change resolution AND intelligently reposition objects
+  modal.querySelectorAll('.res-reframe').forEach(btn =>
+    btn.addEventListener('click', () => {
+      const newW = parseInt(btn.dataset.w)
+      const newH = parseInt(btn.dataset.h)
+      _autoReframe(newW, newH, modal)
+    })
+  )
+}
+
+function _autoReframe(newW, newH, modal) {
+  const { width: oldW, height: oldH } = State.project.resolution
+  if (oldW === newW && oldH === newH) { modal?.classList.add('hidden'); return }
+
+  UndoManager.push()
+  setResolution(newW, newH)
+  // bus.emit inside setResolution is synchronous — canvasScale is already updated
+  CM.autoResizeObjects(oldW, oldH, newW, newH)
+  modal?.classList.add('hidden')
 }
 
 // ── Export modal + status bar ─────────────────────────────────────────────────
@@ -919,10 +1043,23 @@ function _insertCaptionSegments(segments) {
   const overlayTrack = State.tracks.find(t => t.type === 'overlay')
   if (!overlayTrack) return
 
+  // When Talking Scene is active, caption segments become caption clips (role:'caption')
+  // that are rendered dynamically by caption-engine.js — no permanent canvas object needed.
+  const isTalkingScene = State.talkingScene?.enabled
+
   const canvas = CM.getCanvas()
   for (const seg of segments) {
     const clipId   = uid()
     const duration = Math.max(0.1, seg.end - seg.start)
+
+    if (isTalkingScene) {
+      addClip(overlayTrack.id, {
+        id: clipId, assetId: null, name: seg.text, startTime: seg.start, duration,
+        role: 'caption', captionStyle: 'minimal', captionColor: '#ffffff',
+      })
+      continue
+    }
+
     addClip(overlayTrack.id, { id: clipId, assetId: null, name: seg.text, startTime: seg.start, duration })
 
     CM.addText(seg.text, {
@@ -983,4 +1120,201 @@ function _renderHistoryList(versions) {
       UndoManager.deleteVersion(parseInt(btn.dataset.vidx))
     })
   )
+}
+
+// ── AutoCut modal ─────────────────────────────────────────────────────────────
+let _lastBeats = []   // cached beat times for Split at Beats button
+
+function bindAutoCutModal() {
+  const modal = document.getElementById('modal-autocut')
+  if (!modal) return
+
+  document.getElementById('btn-autocut')?.addEventListener('click', () => {
+    _updateAcClipInfo()
+    modal.classList.remove('hidden')
+  })
+
+  // X button
+  modal.querySelectorAll('[data-close="modal-autocut"]').forEach(b =>
+    b.addEventListener('click', () => modal.classList.add('hidden'))
+  )
+  modal.addEventListener('click', e => { if (e.target === modal) modal.classList.add('hidden') })
+
+  // Tab switching
+  modal.querySelectorAll('[data-ac-tab]').forEach(btn =>
+    btn.addEventListener('click', () => {
+      modal.querySelectorAll('[data-ac-tab]').forEach(b => b.classList.remove('active'))
+      btn.classList.add('active')
+      document.getElementById('ac-silence-sec').classList.toggle('hidden', btn.dataset.acTab !== 'silence')
+      document.getElementById('ac-beats-sec').classList.toggle('hidden',   btn.dataset.acTab !== 'beats')
+      _updateAcClipInfo()
+    })
+  )
+
+  // Sensitivity display
+  document.getElementById('ac-beat-sens')?.addEventListener('input', e => {
+    document.getElementById('ac-beat-sens-val').textContent = parseFloat(e.target.value).toFixed(2)
+  })
+
+  // Run silence detection
+  document.getElementById('ac-run-silence')?.addEventListener('click', async () => {
+    const clip = _getSelectedAudioClip()
+    const status = document.getElementById('ac-status')
+    if (!clip) { status.textContent = 'Select an audio clip first.'; return }
+
+    const buf = AudioEngine.getBuffer(clip.id)
+    if (!buf) { status.textContent = 'Audio not loaded yet.'; return }
+
+    const threshold  = parseFloat(document.getElementById('ac-threshold').value)  || -40
+    const minSilence = parseFloat(document.getElementById('ac-min-silence').value) || 0.3
+    const action     = document.getElementById('ac-action').value
+
+    status.textContent = 'Analyzing…'
+    const silences = detectSilence(buf, threshold, minSilence)
+
+    if (!silences.length) { status.textContent = 'No silence detected. Try a higher threshold (closer to −10).'; return }
+
+    UndoManager.push()
+
+    // Build split points from silence midpoints (clip-relative times)
+    const splitPoints = silences.map(s => clip.startTime + (s.start + s.end) / 2)
+
+    // Split at each silence midpoint
+    let splitCount = 0
+    for (const t of splitPoints) {
+      // Re-find the clip that contains t after each split
+      for (const track of State.tracks) {
+        for (const c of [...track.clips]) {
+          if (t > c.startTime + 0.05 && t < c.startTime + c.duration - 0.05) {
+            splitClip(c.id, t)
+            splitCount++
+          }
+        }
+      }
+    }
+
+    if (action === 'remove') {
+      // Remove clips that fall entirely within a silence region
+      let removeCount = 0
+      for (const track of State.tracks) {
+        for (const c of [...track.clips]) {
+          const clipAbs = { start: c.startTime, end: c.startTime + c.duration }
+          const isSilent = silences.some(s => {
+            const sAbs = { start: clip.startTime + s.start, end: clip.startTime + s.end }
+            return clipAbs.start >= sAbs.start - 0.05 && clipAbs.end <= sAbs.end + 0.05
+          })
+          if (isSilent) { removeClip(c.id); removeCount++ }
+        }
+      }
+      status.textContent = `Done — split at ${splitCount} point(s), removed ${removeCount} silent clip(s).`
+    } else {
+      status.textContent = `Done — split at ${splitCount} silence boundary(s).`
+    }
+  })
+
+  // Run beat detection
+  document.getElementById('ac-run-beats')?.addEventListener('click', () => {
+    const clip = _getSelectedAudioClip()
+    const status = document.getElementById('ac-beats-status')
+    if (!clip) { status.textContent = 'Select an audio clip first.'; return }
+
+    const buf = AudioEngine.getBuffer(clip.id)
+    if (!buf) { status.textContent = 'Audio not loaded yet.'; return }
+
+    const sens = parseFloat(document.getElementById('ac-beat-sens')?.value) || 0.5
+    status.textContent = 'Detecting beats…'
+
+    const beats = detectBeats(buf, sens)
+    // Convert from clip-buffer-relative to timeline-absolute
+    const absBeats = beats.map(t => parseFloat((clip.startTime + t).toFixed(3)))
+
+    _lastBeats = absBeats
+    setBeatMarkers(absBeats)
+
+    const splitBtn = document.getElementById('ac-split-beats')
+    if (splitBtn) splitBtn.disabled = absBeats.length === 0
+
+    status.textContent = absBeats.length
+      ? `Found ${absBeats.length} beat(s). Markers shown on ruler.`
+      : 'No beats detected. Try a lower sensitivity value.'
+  })
+
+  // Split all clips at beats
+  document.getElementById('ac-split-beats')?.addEventListener('click', () => {
+    if (!_lastBeats.length) return
+    UndoManager.push()
+    let count = 0
+    for (const bt of _lastBeats) {
+      for (const track of State.tracks) {
+        for (const c of [...track.clips]) {
+          if (bt > c.startTime + 0.05 && bt < c.startTime + c.duration - 0.05) {
+            splitClip(c.id, bt)
+            count++
+          }
+        }
+      }
+    }
+    document.getElementById('ac-beats-status').textContent = `Split ${count} clip(s) at beat positions.`
+  })
+
+  // Clear beat markers
+  document.getElementById('ac-clear-beats')?.addEventListener('click', () => {
+    _lastBeats = []
+    setBeatMarkers([])
+    const splitBtn = document.getElementById('ac-split-beats')
+    if (splitBtn) splitBtn.disabled = true
+    document.getElementById('ac-beats-status').textContent = 'Beat markers cleared.'
+  })
+}
+
+function _updateAcClipInfo() {
+  const clip = _getSelectedAudioClip()
+  const asset = clip ? State.assets.find(a => a.id === clip.assetId) : null
+  const name  = clip ? (clip.name || asset?.name || 'Audio') : null
+  const info  = clip
+    ? `"${name}" (${clip.startTime.toFixed(1)}s – ${(clip.startTime + clip.duration).toFixed(1)}s)`
+    : 'No audio clip selected.'
+
+  const el1 = document.getElementById('ac-clip-info')
+  const el2 = document.getElementById('ac-beat-clip-info')
+  if (el1) el1.textContent = info
+  if (el2) el2.textContent = info
+}
+
+// ── Safe Zones modal ──────────────────────────────────────────────────────────
+function bindSafeZonesModal() {
+  const modal = document.getElementById('modal-safezones')
+  if (!modal) return
+
+  const btn = document.getElementById('btn-safe-zones')
+  btn?.addEventListener('click', () => modal.classList.remove('hidden'))
+
+  modal.querySelectorAll('[data-close="modal-safezones"]').forEach(b =>
+    b.addEventListener('click', () => modal.classList.add('hidden'))
+  )
+  modal.addEventListener('click', e => { if (e.target === modal) modal.classList.add('hidden') })
+
+  modal.querySelectorAll('.sz-btn').forEach(b =>
+    b.addEventListener('click', () => {
+      const mode = b.dataset.mode || null
+      CM.setSafeZone(mode)
+      // Update active state
+      modal.querySelectorAll('.sz-btn').forEach(bb => bb.classList.toggle('active', bb.dataset.mode === (mode || '')))
+      if (btn) btn.classList.toggle('active', !!mode)
+      modal.classList.add('hidden')
+    })
+  )
+}
+
+// ── Master Volume ─────────────────────────────────────────────────────────────
+function bindMasterVolume() {
+  const slider = document.getElementById('tl-master-vol')
+  const label  = document.getElementById('tl-master-vol-val')
+  if (!slider) return
+
+  slider.addEventListener('input', () => {
+    const v = parseFloat(slider.value)
+    AudioEngine.setMasterVolume(v)
+    if (label) label.textContent = Math.round(v * 100) + '%'
+  })
 }

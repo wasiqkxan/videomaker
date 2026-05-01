@@ -157,10 +157,59 @@ const productShowcase = {
 }
 
 export const TEMPLATES = [
-  { id: 'tiktok-intro',      name: 'TikTok Intro',       description: 'Gradient bg with animated title + subtitle', data: tiktokIntro },
-  { id: 'quote-card',        name: 'Quote Card',          description: 'Clean motivational quote layout',            data: quoteCard },
-  { id: 'youtube-outro',     name: 'YouTube Outro',       description: 'Subscribe CTA end screen (16:9)',            data: youtubeOutro },
-  { id: 'product-showcase',  name: 'Product Showcase',    description: 'Product highlight with cross-fade',          data: productShowcase },
+  {
+    id: 'tiktok-intro', name: 'TikTok Intro',
+    description: 'Gradient bg with animated title + subtitle',
+    data: tiktokIntro,
+    preview: {
+      bg: 'linear-gradient(to bottom, #0a0a2e, #7c4dff)',
+      lines: [
+        { text: 'YOUR TITLE', size: 13, weight: 700, color: '#fff', top: 38 },
+        { text: 'Your subtitle here', size: 9, weight: 400, color: 'rgba(255,255,255,0.75)', top: 57 },
+      ],
+    },
+  },
+  {
+    id: 'quote-card', name: 'Quote Card',
+    description: 'Clean motivational quote layout',
+    data: quoteCard,
+    preview: {
+      bg: 'linear-gradient(to bottom, #1a1a2e, #16213e)',
+      accent: { left: 10, top: 18, width: 4, height: 56, color: '#7c4dff' },
+      lines: [
+        { text: '"An inspiring quote', size: 9,  weight: 400, color: '#fff',                    top: 24, left: 22 },
+        { text: 'goes here."',         size: 9,  weight: 400, color: '#fff',                    top: 36, left: 22 },
+        { text: '— Author Name',        size: 8,  weight: 400, color: 'rgba(124,77,255,0.95)',   top: 54, left: 22 },
+      ],
+    },
+  },
+  {
+    id: 'youtube-outro', name: 'YouTube Outro',
+    description: 'Subscribe CTA end screen (16:9)',
+    data: youtubeOutro,
+    preview: {
+      bg: '#0d0d0d',
+      box: { left: 10, top: 26, width: 80, height: 28, color: 'rgba(255,0,0,0.15)', border: '#f33' },
+      lines: [
+        { text: 'SUBSCRIBE', size: 13, weight: 700, color: '#fff',                   top: 35 },
+        { text: 'for more content!', size: 8, weight: 400, color: 'rgba(255,255,255,0.7)', top: 48 },
+      ],
+    },
+  },
+  {
+    id: 'product-showcase', name: 'Product Showcase',
+    description: 'Product highlight with cross-fade',
+    data: productShowcase,
+    preview: {
+      bg: 'linear-gradient(135deg, #0f0c29, #302b63)',
+      circle: { cx: 50, cy: 30, r: 18, color: 'rgba(255,215,0,0.15)', border: '#ffd700' },
+      lines: [
+        { text: 'PRODUCT NAME', size: 11, weight: 700, color: '#fff',    top: 52 },
+        { text: 'The future is here.', size: 8,  weight: 400, color: 'rgba(255,255,255,0.75)', top: 65 },
+        { text: 'Shop Now →',    size: 9,  weight: 700, color: '#ffd700', top: 78 },
+      ],
+    },
+  },
 ]
 
 /** Returns the list of slot objects from a template data snapshot. */

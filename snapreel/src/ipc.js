@@ -1,9 +1,10 @@
 const { app, ipcMain, dialog, BrowserWindow } = require('electron')
-const fs       = require('fs')
-const path     = require('path')
-const https    = require('https')
-const FormData = require('form-data')
-const Exporter = require('./exporter')
+const fs         = require('fs')
+const path       = require('path')
+const https      = require('https')
+const FormData   = require('form-data')
+const Exporter   = require('./exporter')
+const AIPipeline = require('./ai-pipeline')
 
 const MIME = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
@@ -17,6 +18,8 @@ const MIME = {
 let activeExport = null
 
 function register() {
+  AIPipeline.register()
+
   // ── Dialogs ──────────────────────────────────────────────────────────────────
   ipcMain.handle('dialog:openFiles', async (_e, opts = {}) => {
     const { filePaths } = await dialog.showOpenDialog(opts)
@@ -137,6 +140,47 @@ function register() {
     }
   })
 
+  // ── Shorts: detect scene changes via FFmpeg ──────────────────────────────────
+  ipcMain.handle('shorts:detectScenes', async (_e, videoPath) => {
+    if (!videoPath || !fs.existsSync(videoPath)) return { ok: false, error: 'File not found' }
+
+    const ffmpegBin = _ffmpegPath()
+    if (!ffmpegBin) return { ok: false, error: 'ffmpeg not found' }
+
+    return new Promise(resolve => {
+      // scdet filter: outputs scene change timestamps to stderr
+      const args = [
+        '-i', videoPath,
+        '-vf', 'scdet=threshold=10:sc_pass=1',
+        '-an', '-f', 'null', '-',
+      ]
+      const proc = require('child_process').spawn(ffmpegBin, args)
+
+      let stderr = ''
+      proc.stderr.on('data', d => { stderr += d.toString() })
+
+      proc.on('close', () => {
+        // Parse "pts_time:" lines from scdet output
+        const times = []
+        const rx = /pts_time:([\d.]+)/g
+        let m
+        while ((m = rx.exec(stderr)) !== null) {
+          times.push(parseFloat(m[1]))
+        }
+
+        // Also extract video duration from ffmpeg output
+        const durMatch = stderr.match(/Duration:\s*(\d+):(\d+):([\d.]+)/)
+        const duration = durMatch
+          ? +durMatch[1] * 3600 + +durMatch[2] * 60 + parseFloat(durMatch[3])
+          : 0
+
+        resolve({ ok: true, sceneTimes: times, duration })
+      })
+
+      proc.on('error', err => resolve({ ok: false, error: err.message }))
+    })
+  })
+
   // ── SRT parse: parse SRT file into segments ───────────────────────────────────
   ipcMain.handle('captions:parseSRT', async (_e, srtPath) => {
     try {
@@ -150,6 +194,14 @@ function register() {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+function _ffmpegPath() {
+  try {
+    const ffmpegStatic = require('ffmpeg-static')
+    if (ffmpegStatic && fs.existsSync(ffmpegStatic)) return ffmpegStatic
+  } catch {}
+  return process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+}
 
 function _httpsPost(host, path_, form, headers) {
   return new Promise((resolve, reject) => {

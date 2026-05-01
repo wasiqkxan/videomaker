@@ -30,12 +30,15 @@ export const State = {
   // Imported files: { id, name, type:'image'|'video'|'audio', path, dataUrl }
   assets: [],
 
-  // Timeline tracks
+  // Timeline tracks — each track has optional locked/hidden/background flags
   tracks: [
-    { id: 'track-video',   type: 'video',   label: 'Video',    clips: [] },
-    { id: 'track-audio',   type: 'audio',   label: 'Audio',    clips: [] },
-    { id: 'track-overlay', type: 'overlay', label: 'Overlays', clips: [] },
+    { id: 'track-video',   type: 'video',   label: 'Video',    clips: [], locked: false, hidden: false, background: false },
+    { id: 'track-audio',   type: 'audio',   label: 'Audio',    clips: [], locked: false, hidden: false, background: false },
+    { id: 'track-overlay', type: 'overlay', label: 'Overlays', clips: [], locked: false, hidden: false, background: false },
   ],
+
+  // Beat markers placed on ruler (array of seconds)
+  beatMarkers: [],
 
   // Playback
   playhead:   0,
@@ -47,6 +50,14 @@ export const State = {
 
   // Canvas objects: { [clipId]: fabricObject }
   canvasObjects: {},
+
+  // Talking Scene module state
+  talkingScene: {
+    enabled:        false,
+    layout:         'speaker-left',
+    speakerClipId:  null,
+    captionTrackId: null,
+  },
 }
 
 // ── Mutations ────────────────────────────────────────────────────────────────
@@ -56,8 +67,23 @@ export function addAsset(asset) {
   bus.emit('assets:changed', State.assets)
 }
 
+export function removeAsset(assetId) {
+  State.assets = State.assets.filter(a => a.id !== assetId)
+  bus.emit('assets:changed', State.assets)
+}
+
 export function addTrack(track) {
+  if (!('locked'     in track)) track.locked     = false
+  if (!('hidden'     in track)) track.hidden      = false
+  if (!('background' in track)) track.background  = false
   State.tracks.push(track)
+  bus.emit('tracks:changed', State.tracks)
+}
+
+export function updateTrack(trackId, updates) {
+  const track = State.tracks.find(t => t.id === trackId)
+  if (!track) return
+  Object.assign(track, updates)
   bus.emit('tracks:changed', State.tracks)
 }
 
@@ -166,4 +192,9 @@ export function getClipById(clipId) {
 
 export function getTrackForClip(clipId) {
   return State.tracks.find(t => t.clips.some(c => c.id === clipId)) || null
+}
+
+export function setBeatMarkers(times) {
+  State.beatMarkers = times
+  bus.emit('beatmarkers:changed', times)
 }

@@ -6,14 +6,64 @@
 
 import { State, bus, selectObject, registerObject, unregisterObject, uid, getClipById, getTrackForClip } from './state.js'
 import * as KM from './keyframe-manager.js'
+import * as VideoCache from './video-cache.js'
+import * as ES from './effect-stack.js'
 
 let canvas      = null
 let canvasScale = 1
+let _manualZoom = false
 
-// Phase 2 — video registry: clipId → { videoEl, fabricImg, startTime, duration }
+// Safe zones overlay
+let _safeZoneEl    = null
+let _safeZoneMode  = null   // null | 'tiktok' | 'youtube' | 'instagram'
+
+// Phase 2 — video registry: clipId → { videoEl, fabricImg, startTime, duration, ... }
 const videoRegistry = new Map()
 let   isPlaying     = false
 let   rafId         = null
+
+// ── Smart preview resolution ──────────────────────────────────────────────────
+// During playback, video frames are blitted at 50 % native resolution into a
+// small previewCanvas. This halves per-axis pixel count (4× fewer bytes per
+// blit) with no visible quality loss on a sub-1080p display canvas. Full
+// resolution is restored before every export seek.
+const PREVIEW_SCALE = 0.5   // fraction of native video dimensions
+let   _previewMode  = false
+
+export function getPreviewMode() { return _previewMode }
+
+function _toPreview(entry) {
+  if (entry.isPreview) return
+  const { fabricImg, previewCanvas, nativeW, nativeH } = entry
+  // Blit current frame at preview size so the transition is seamless
+  if (entry.videoEl.readyState >= 2) {
+    entry.previewCtx.drawImage(entry.videoEl, 0, 0, previewCanvas.width, previewCanvas.height)
+  }
+  // Compensate scale so display size stays identical despite smaller backing element
+  fabricImg._origScaleX = (fabricImg._origScaleX ?? 1) * nativeW / previewCanvas.width
+  fabricImg._origScaleY = (fabricImg._origScaleY ?? 1) * nativeH / previewCanvas.height
+  fabricImg.scaleX = fabricImg._origScaleX * canvasScale
+  fabricImg.scaleY = fabricImg._origScaleY * canvasScale
+  fabricImg.setElement(previewCanvas)
+  fabricImg.setCoords()
+  entry.isPreview = true
+}
+
+function _toFull(entry) {
+  if (!entry.isPreview) return
+  const { fabricImg, offCanvas, previewCanvas, nativeW, nativeH } = entry
+  // Re-blit at full resolution so the paused frame is crisp
+  if (entry.videoEl.readyState >= 2) {
+    entry.offCtx.drawImage(entry.videoEl, 0, 0, nativeW, nativeH)
+  }
+  fabricImg._origScaleX = (fabricImg._origScaleX ?? 1) * previewCanvas.width  / nativeW
+  fabricImg._origScaleY = (fabricImg._origScaleY ?? 1) * previewCanvas.height / nativeH
+  fabricImg.scaleX = fabricImg._origScaleX * canvasScale
+  fabricImg.scaleY = fabricImg._origScaleY * canvasScale
+  fabricImg.setElement(offCanvas)
+  fabricImg.setCoords()
+  entry.isPreview = false
+}
 
 // ── Init ─────────────────────────────────────────────────────────────────────
 export function init() {
@@ -46,12 +96,115 @@ export function init() {
   bus.on('background:changed',  applyBackground)
   bus.on('resolution:changed',  onResolutionChange)
 
+  _updateHUD(pw, ph, canvasScale)
+
   new ResizeObserver(() => {
+    if (_manualZoom) return
     const s = calcScale(wrap, pw, ph)
     if (Math.abs(s - canvasScale) > 0.005) rescale(s)
   }).observe(document.getElementById('canvas-area'))
 
+  // Safe zone overlay element (sits on top of canvas-wrap)
+  _safeZoneEl = document.createElement('div')
+  _safeZoneEl.id = 'safe-zone-overlay'
+  _safeZoneEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:30;display:none'
+  wrap.appendChild(_safeZoneEl)
+
   return canvas
+}
+
+// ── Safe Zones ────────────────────────────────────────────────────────────────
+/**
+ * @param {null|'tiktok'|'youtube'|'instagram'} mode  null = hide
+ */
+export function setSafeZone(mode) {
+  _safeZoneMode = mode
+  if (!_safeZoneEl) return
+  if (!mode) {
+    _safeZoneEl.style.display = 'none'
+    return
+  }
+  _safeZoneEl.style.display = 'block'
+  _renderSafeZone()
+}
+
+function _renderSafeZone() {
+  if (!_safeZoneEl) return
+  _safeZoneEl.innerHTML = ''
+
+  const cw = canvas?.width  || 1
+  const ch = canvas?.height || 1
+
+  const zones = {
+    tiktok: [
+      // TikTok safe area: avoid top 10% (profile/UI), bottom 20% (caption/buttons)
+      { top: 0.10, left: 0.05, right: 0.05, bottom: 0.20, label: 'TikTok Safe', color: '#ff2d55' },
+    ],
+    youtube: [
+      // YouTube: avoid outer 5% on all sides, bottom 10% for shelf
+      { top: 0.05, left: 0.05, right: 0.05, bottom: 0.10, label: 'YT Safe', color: '#ff0000' },
+    ],
+    instagram: [
+      // Instagram Reels: top 15%, bottom 20%
+      { top: 0.15, left: 0.05, right: 0.05, bottom: 0.20, label: 'IG Safe', color: '#e1306c' },
+    ],
+  }
+
+  const defs = zones[_safeZoneMode] || []
+  for (const z of defs) {
+    const x = z.left  * 100
+    const y = z.top   * 100
+    const w = (1 - z.left - z.right)  * 100
+    const h = (1 - z.top  - z.bottom) * 100
+
+    const div = document.createElement('div')
+    div.style.cssText = `
+      position:absolute;
+      left:${x}%; top:${y}%; width:${w}%; height:${h}%;
+      border: 2px dashed ${z.color};
+      box-sizing: border-box;
+      pointer-events: none;
+    `
+    // Label in corner
+    const lbl = document.createElement('span')
+    lbl.textContent = z.label
+    lbl.style.cssText = `
+      position:absolute; top:4px; left:6px;
+      font-size:10px; font-weight:700; color:${z.color};
+      background: rgba(0,0,0,.55); padding:1px 5px; border-radius:3px;
+      font-family: -apple-system,sans-serif;
+    `
+    div.appendChild(lbl)
+    _safeZoneEl.appendChild(div)
+  }
+}
+
+export function getSafeZoneMode() { return _safeZoneMode }
+
+// ── Canvas viewport controls ──────────────────────────────────────────────────
+
+/** Manually set zoom level (0.1 – 3.0). Prevents auto-rescale on window resize. */
+export function setZoom(scale) {
+  _manualZoom = true
+  const clamped = Math.max(0.1, Math.min(3, scale))
+  rescale(clamped)
+}
+
+/** Fit the canvas to the available area and re-enable auto-rescale. */
+export function fitToScreen() {
+  _manualZoom = false
+  const { width: pw, height: ph } = State.project.resolution
+  const s = calcScale(null, pw, ph)
+  rescale(s)
+}
+
+/** Scroll the viewport so the canvas is centred. */
+export function centerCanvas() {
+  const vp   = document.getElementById('canvas-viewport')
+  const wrap = document.getElementById('canvas-wrap')
+  if (!vp || !wrap) return
+  vp.scrollLeft = (wrap.offsetWidth  - vp.clientWidth)  / 2
+  vp.scrollTop  = (wrap.offsetHeight - vp.clientHeight) / 2
 }
 
 function calcScale(container, pw, ph) {
@@ -61,11 +214,25 @@ function calcScale(container, pw, ph) {
   return Math.min(maxW / pw, maxH / ph, 1)
 }
 
+function _updateHUD(w, h, scale) {
+  const pct = Math.round(scale * 100)
+  const res  = document.getElementById('canvas-res-badge')
+  const zoom = document.getElementById('canvas-zoom-badge')
+  if (res)  res.textContent  = `${w}×${h} · ${State.project.fps}fps`
+  if (zoom) zoom.textContent = `${pct}%`
+  // Keep canvas controls slider in sync
+  const slider = document.getElementById('cc-zoom-slider')
+  const label  = document.getElementById('cc-zoom-pct')
+  if (slider) slider.value = pct
+  if (label)  label.textContent = `${pct}%`
+}
+
 function rescale(newScale) {
   if (!canvas) return
   const { width: pw, height: ph } = State.project.resolution
   const wrap = document.getElementById('canvas-wrap')
   canvasScale = newScale
+  _updateHUD(pw, ph, newScale)
   const cw = Math.round(pw * newScale)
   const ch = Math.round(ph * newScale)
   wrap.style.width  = cw + 'px'
@@ -92,6 +259,7 @@ function onResolutionChange({ width, height }) {
   canvas.setDimensions({ width: cw, height: ch })
   canvas.renderAll()
   document.getElementById('res-label').textContent = `${width}×${height}`
+  _updateHUD(width, height, canvasScale)
 }
 
 // ── Background ────────────────────────────────────────────────────────────────
@@ -159,22 +327,39 @@ export function addImage(dataUrl, opts = {}) {
 export function addVideo(src, opts = {}) {
   return new Promise((resolve, reject) => {
     const clipId  = opts.clipId || uid()
-    const videoEl = _makeVideoElement(src)
+
+    // Reuse a cached element if available — avoids re-decoding metadata.
+    const cached  = VideoCache.acquire(src)
+    const videoEl = cached || _makeVideoElement(src)
 
     const onMeta = () => {
       const vw = videoEl.videoWidth  || 640
       const vh = videoEl.videoHeight || 360
       const sc = Math.min((canvas.width * 0.9) / vw, (canvas.height * 0.9) / vh)
 
+      // Off-screen canvas: Fabric.js 5.x doesn't reliably pull frames directly
+      // from an HTMLVideoElement. We blit each decoded frame into this 2D canvas,
+      // then Fabric renders from it — guaranteed to have a real pixel buffer.
+      const offCanvas = document.createElement('canvas')
+      offCanvas.width  = vw
+      offCanvas.height = vh
+      const offCtx = offCanvas.getContext('2d')
+
+      // Preview canvas: 50 % native resolution for fast playback blits
+      const previewCanvas = document.createElement('canvas')
+      previewCanvas.width  = Math.max(1, Math.round(vw * PREVIEW_SCALE))
+      previewCanvas.height = Math.max(1, Math.round(vh * PREVIEW_SCALE))
+      const previewCtx = previewCanvas.getContext('2d')
+
       // opts.left/top/scaleX/scaleY are in native (unscaled) coords; multiply by canvasScale
-      const fabricImg = new fabric.Image(videoEl, {
+      const fabricImg = new fabric.Image(offCanvas, {
         left:          opts.left   !== undefined ? opts.left   * canvasScale : (canvas.width  - vw * sc) / 2,
         top:           opts.top    !== undefined ? opts.top    * canvasScale : (canvas.height - vh * sc) / 2,
         scaleX:        opts.scaleX !== undefined ? opts.scaleX * canvasScale : sc,
         scaleY:        opts.scaleY !== undefined ? opts.scaleY * canvasScale : sc,
         angle:         opts.angle  ?? 0,
         opacity:       opts.opacity ?? 1,
-        objectCaching: false,   // MUST be false — disables Fabric's cache so live frames render
+        objectCaching: false,
         _clipId:       clipId,
         _type:         'video',
       })
@@ -183,12 +368,24 @@ export function addVideo(src, opts = {}) {
       canvas.add(fabricImg)
       canvas.setActiveObject(fabricImg)
 
-      // Seek to 0 and show first frame
+      // Blit first frame into offCanvas once the video has decoded pixels
+      const onFirstFrame = () => {
+        if (videoEl.readyState >= 2) offCtx.drawImage(videoEl, 0, 0, vw, vh)
+        canvas.renderAll()
+      }
+      videoEl.addEventListener('loadeddata', onFirstFrame, { once: true })
+      videoEl.addEventListener('seeked',     onFirstFrame, { once: true })
       videoEl.currentTime = 0
-      videoEl.addEventListener('seeked', () => canvas.renderAll(), { once: true })
 
       videoRegistry.set(clipId, {
         videoEl,
+        offCanvas,
+        offCtx,
+        previewCanvas,
+        previewCtx,
+        nativeW:     vw,
+        nativeH:     vh,
+        isPreview:   false,
         fabricImg,
         src,
         startTime:   opts.startTime   ?? 0,
@@ -196,13 +393,21 @@ export function addVideo(src, opts = {}) {
         videoOffset: opts.videoOffset ?? 0,
       })
 
+      // If playback is already running when this clip is added, enter preview mode
+      if (_previewMode) _toPreview(videoRegistry.get(clipId))
+
       registerObject(clipId, fabricImg)
       resolve({ fabricImg, duration: videoEl.duration || 5 })
     }
 
-    videoEl.addEventListener('loadedmetadata', onMeta, { once: true })
-    videoEl.addEventListener('error', e => reject(new Error('Video load error: ' + src)), { once: true })
-    videoEl.load()
+    if (cached && videoEl.readyState >= 1) {
+      // Element already has metadata — skip the load wait.
+      onMeta()
+    } else {
+      videoEl.addEventListener('loadedmetadata', onMeta, { once: true })
+      videoEl.addEventListener('error', () => reject(new Error('Video load error: ' + src)), { once: true })
+      if (!cached) videoEl.load()
+    }
   })
 }
 
@@ -225,7 +430,9 @@ function _makeVideoElement(src) {
 export function syncToPlayhead(t) {
   if (isPlaying) return
 
+  const seeks = []
   let anyVisible = false
+
   for (const [clipId, entry] of videoRegistry) {
     const { videoEl, fabricImg, startTime, duration, videoOffset = 0 } = entry
     const clip  = getClipById(clipId)
@@ -236,7 +443,12 @@ export function syncToPlayhead(t) {
       fabricImg.visible = true
       const seekTarget  = Math.min(local, videoOffset + duration - 0.001)
       if (Math.abs(videoEl.currentTime - seekTarget) > 0.04) {
-        videoEl.currentTime = seekTarget
+        // Collect a promise per video so renderAll fires only after all frames decode.
+        // Calling renderAll before seeked resolves draws the previous frame, not the target.
+        seeks.push(new Promise(resolve => {
+          videoEl.addEventListener('seeked', resolve, { once: true })
+          videoEl.currentTime = seekTarget
+        }))
       }
       anyVisible = true
     } else {
@@ -244,7 +456,15 @@ export function syncToPlayhead(t) {
     }
   }
 
-  if (anyVisible || videoRegistry.size > 0) canvas.renderAll()
+  if (seeks.length) {
+    Promise.all(seeks).then(() => {
+      _blitAllFrames()
+      canvas.renderAll()
+    })
+  } else if (anyVisible || videoRegistry.size > 0) {
+    _blitAllFrames()
+    canvas.renderAll()
+  }
 }
 
 // ── Video: update clip timing when moved / resized / trimmed on timeline ──────
@@ -261,13 +481,16 @@ export function updateVideoTiming(clipId, startTime, clipDuration, videoOffset) 
 
 // ── Video: playback control ───────────────────────────────────────────────────
 export function startPlayback(onBeforeRender) {
-  isPlaying = true
+  isPlaying    = true
+  _previewMode = true
 
   for (const [clipId, entry] of videoRegistry) {
     const { videoEl, fabricImg, startTime, duration, videoOffset = 0 } = entry
     const clip  = getClipById(clipId)
     const speed = clip?.speed ?? 1
     const local = (State.playhead - startTime) * speed + videoOffset
+
+    _toPreview(entry)
 
     if (local >= videoOffset && local <= videoOffset + duration) {
       fabricImg.visible    = true
@@ -281,21 +504,22 @@ export function startPlayback(onBeforeRender) {
 
   const render = () => {
     for (const [clipId, entry] of videoRegistry) {
-      const { videoEl, fabricImg, startTime, duration, videoOffset = 0 } = entry
+      const { videoEl, previewCtx, previewCanvas, fabricImg, startTime, duration, videoOffset = 0 } = entry
       const clip       = getClipById(clipId)
       const speed      = clip?.speed ?? 1
       const local      = (State.playhead - startTime) * speed + videoOffset
       const shouldShow = local >= videoOffset && local <= videoOffset + duration
 
-      if (shouldShow && !fabricImg.visible) {
-        fabricImg.visible    = true
-        videoEl.currentTime  = videoOffset
-        videoEl.playbackRate = speed
-        videoEl.play().catch(err => console.warn('[CM] video play failed:', err))
-      } else if (shouldShow && fabricImg.visible && videoEl.paused) {
-        videoEl.playbackRate = speed
-        videoEl.play().catch(err => console.warn('[CM] video resume failed:', err))
-      } else if (!shouldShow && fabricImg.visible) {
+      if (shouldShow) {
+        fabricImg.visible = true
+        // Blit current decoded frame into the preview canvas (50 % res = 4× faster blit)
+        if (videoEl.readyState >= 2) previewCtx.drawImage(videoEl, 0, 0, previewCanvas.width, previewCanvas.height)
+        if (videoEl.paused) {
+          videoEl.currentTime  = Math.min(local, videoOffset + duration - 0.001)
+          videoEl.playbackRate = speed
+          videoEl.play().catch(err => console.warn('[CM] video play failed:', err))
+        }
+      } else if (fabricImg.visible) {
         fabricImg.visible = false
         videoEl.pause()
       }
@@ -310,22 +534,37 @@ export function startPlayback(onBeforeRender) {
 }
 
 export function stopPlayback() {
-  isPlaying = false
+  isPlaying    = false
+  _previewMode = false
 
   if (rafId) { cancelAnimationFrame(rafId); rafId = null }
 
-  for (const { videoEl } of videoRegistry.values()) {
-    videoEl.pause()
+  for (const entry of videoRegistry.values()) {
+    entry.videoEl.pause()
+    _toFull(entry)   // restore full-res backing canvas so paused frame is crisp
   }
   canvas.renderAll()
+}
+
+// ── Remove any clip object from canvas (by clipId, any type) ─────────────────
+export function removeClipById(clipId) {
+  if (videoRegistry.has(clipId)) {
+    removeVideoClip(clipId)
+    return
+  }
+  const obj = State.canvasObjects[clipId]
+  if (obj) {
+    canvas.remove(obj)
+    unregisterObject(clipId)
+    canvas.renderAll()
+  }
 }
 
 // ── Remove video object ───────────────────────────────────────────────────────
 export function removeVideoClip(clipId) {
   const entry = videoRegistry.get(clipId)
   if (!entry) return
-  entry.videoEl.pause()
-  entry.videoEl.src = ''
+  VideoCache.release(entry.src, entry.videoEl)
   canvas.remove(entry.fabricImg)
   videoRegistry.delete(clipId)
   canvas.renderAll()
@@ -481,6 +720,12 @@ export function removeSelected() {
 
 // ── Video: seek to exact frame time for export (async, waits for seeked) ─────
 export function seekVideosToFrame(t) {
+  // Export always needs full-resolution frames; ensure we're not in preview mode
+  if (_previewMode) {
+    _previewMode = false
+    for (const entry of videoRegistry.values()) _toFull(entry)
+  }
+
   const promises = []
 
   for (const [clipId, entry] of videoRegistry) {
@@ -492,7 +737,11 @@ export function seekVideosToFrame(t) {
     if (local >= videoOffset && local <= videoOffset + duration + 0.05) {
       fabricImg.visible = true
       const target = Math.min(local, videoOffset + duration - 0.001)
-      if (Math.abs(videoEl.currentTime - target) > 0.016) {
+      // Also seek when readyState < 2 (no decoded frame), even if currentTime appears correct.
+      // This handles frame 0 on a fresh element and elements whose buffer was GC'd.
+      const needsSeek = Math.abs(videoEl.currentTime - target) > 0.016
+                        || videoEl.readyState < 2
+      if (needsSeek) {
         promises.push(new Promise(resolve => {
           videoEl.addEventListener('seeked', resolve, { once: true })
           videoEl.currentTime = target
@@ -504,7 +753,10 @@ export function seekVideosToFrame(t) {
   }
 
   return Promise.all(promises).then(() => {
-    if (videoRegistry.size > 0) canvas.renderAll()
+    if (videoRegistry.size > 0) {
+      _blitAllFrames()
+      canvas.renderAll()
+    }
   })
 }
 
@@ -519,12 +771,25 @@ bus.on('clip:split', ({ track, clipA, clipB }) => {
   // Shorten clipA's registered duration to match its new clip length
   origEntry.duration = clipA.duration
 
-  // Build a fresh video element and a new Fabric image for clipB so both
-  // clips are fully independent (no shared fabricImg, no visibility conflicts)
-  const newVideoEl = _makeVideoElement(origEntry.src)
-  newVideoEl.addEventListener('loadedmetadata', () => {
+  // Build a video element for clipB — reuse cached if available (avoids re-decode)
+  const cachedEl  = VideoCache.acquire(origEntry.src)
+  const newVideoEl = cachedEl || _makeVideoElement(origEntry.src)
+
+  const setupClipB = () => {
     const src = origEntry.fabricImg
-    const newFabricImg = new fabric.Image(newVideoEl, {
+    // Create a fresh off-screen canvas for clip B (same dimensions as the source video)
+    const vw = newVideoEl.videoWidth  || origEntry.offCanvas?.width  || 640
+    const vh = newVideoEl.videoHeight || origEntry.offCanvas?.height || 360
+    const newOffCanvas = document.createElement('canvas')
+    newOffCanvas.width  = vw
+    newOffCanvas.height = vh
+    const newOffCtx = newOffCanvas.getContext('2d')
+
+    const newPreviewCanvas = document.createElement('canvas')
+    newPreviewCanvas.width  = Math.max(1, Math.round(vw * PREVIEW_SCALE))
+    newPreviewCanvas.height = Math.max(1, Math.round(vh * PREVIEW_SCALE))
+    const newPreviewCtx = newPreviewCanvas.getContext('2d')
+    const newFabricImg = new fabric.Image(newOffCanvas, {
       left:          src.left,
       top:           src.top,
       scaleX:        src.scaleX,
@@ -547,15 +812,11 @@ bus.on('clip:split', ({ track, clipA, clipB }) => {
     newFabricImg._transOutDur = src._transOutDur ?? 0.3
     KM.restoreKeyframes(newFabricImg, KM.captureKeyframes(src))
 
-    // Clone any image filters
-    if (src.filters?.length) {
-      const F = fabric.Image.filters
-      newFabricImg.filters = src.filters.map(f => {
-        if (f instanceof F.Brightness) return new F.Brightness({ brightness: f.brightness })
-        if (f instanceof F.Contrast)   return new F.Contrast  ({ contrast:   f.contrast   })
-        if (f instanceof F.Saturation) return new F.Saturation({ saturation: f.saturation })
-        return f
-      })
+    // Clone effect stack (or migrate old raw filters for pre-stack clips)
+    if (src._effectStack?.length) {
+      ES.restoreStack(newFabricImg, ES.captureStack(src))
+    } else if (src.filters?.length) {
+      newFabricImg.filters = src.filters.slice()
       newFabricImg.applyFilters()
     }
 
@@ -563,41 +824,44 @@ bus.on('clip:split', ({ track, clipA, clipB }) => {
     canvas.add(newFabricImg)
 
     videoRegistry.set(clipB.id, {
-      videoEl:     newVideoEl,
-      fabricImg:   newFabricImg,
-      src:         origEntry.src,
-      startTime:   clipB.startTime,
-      duration:    newVideoEl.duration - (clipB.videoOffset || 0),
-      videoOffset: clipB.videoOffset || 0,
+      videoEl:      newVideoEl,
+      offCanvas:    newOffCanvas,
+      offCtx:       newOffCtx,
+      previewCanvas: newPreviewCanvas,
+      previewCtx:   newPreviewCtx,
+      nativeW:      vw,
+      nativeH:      vh,
+      isPreview:    false,
+      fabricImg:    newFabricImg,
+      src:          origEntry.src,
+      startTime:    clipB.startTime,
+      duration:     newVideoEl.duration - (clipB.videoOffset || 0),
+      videoOffset:  clipB.videoOffset || 0,
     })
+
+    if (_previewMode) _toPreview(videoRegistry.get(clipB.id))
 
     registerObject(clipB.id, newFabricImg)
     canvas.renderAll()
-  }, { once: true })
-  newVideoEl.load()
+  }
+
+  if (cachedEl && newVideoEl.readyState >= 1) {
+    setupClipB()
+  } else {
+    newVideoEl.addEventListener('loadedmetadata', setupClipB, { once: true })
+    if (!cachedEl) newVideoEl.load()
+  }
 })
 
 // ── Filters (image + video objects) ──────────────────────────────────────────
+// Routes through ES.updateSingleEffect so the _effectStack stays as source of truth.
 export function updateActiveFilter(key, value) {
   const obj = canvas?.getActiveObject()
   if (!obj || obj._type === 'text' || obj._type === 'rect' ||
       obj._type === 'circle' || obj._type === 'line') return
 
-  const F = fabric.Image.filters
-  if (key === 'brightness') {
-    obj.filters = (obj.filters || []).filter(f => !(f instanceof F.Brightness))
-    if (value !== 0) obj.filters.push(new F.Brightness({ brightness: value }))
-  } else if (key === 'contrast') {
-    obj.filters = (obj.filters || []).filter(f => !(f instanceof F.Contrast))
-    if (value !== 0) obj.filters.push(new F.Contrast({ contrast: value }))
-  } else if (key === 'saturation') {
-    obj.filters = (obj.filters || []).filter(f => !(f instanceof F.Saturation))
-    if (value !== 0) obj.filters.push(new F.Saturation({ saturation: value }))
-  } else if (key === 'hue') {
-    obj.filters = (obj.filters || []).filter(f => !(f instanceof F.HueRotation))
-    if (value !== 0) obj.filters.push(new F.HueRotation({ rotation: value }))
-  }
-  obj.applyFilters()
+  const paramKey = key === 'hue' ? 'rotation' : key
+  ES.updateSingleEffect(obj, key, paramKey, value)
   canvas.renderAll()
 }
 
@@ -605,48 +869,21 @@ export function getActiveFilters() {
   const obj = canvas?.getActiveObject()
   if (!obj) return null
   const out = { brightness: 0, contrast: 0, saturation: 0, hue: 0, grayscale: false, sepia: false }
-  for (const f of obj.filters || []) {
-    if (f instanceof fabric.Image.filters.Brightness)    out.brightness = f.brightness
-    if (f instanceof fabric.Image.filters.Contrast)      out.contrast   = f.contrast
-    if (f instanceof fabric.Image.filters.Saturation)    out.saturation = f.saturation
-    if (f instanceof fabric.Image.filters.HueRotation)   out.hue        = f.rotation
-    if (f instanceof fabric.Image.filters.Grayscale)     out.grayscale  = true
-    if (f instanceof fabric.Image.filters.Sepia)         out.sepia      = true
+  for (const e of (obj._effectStack || [])) {
+    if (e.type === 'brightness') out.brightness = e.params.brightness
+    if (e.type === 'contrast')   out.contrast   = e.params.contrast
+    if (e.type === 'saturation') out.saturation = e.params.saturation
+    if (e.type === 'hue')        out.hue        = e.params.rotation
+    if (e.type === 'grayscale')  out.grayscale  = true
+    if (e.type === 'sepia')      out.sepia      = true
   }
   return out
 }
 
-// Preset filter definitions
-export const FILTER_PRESETS = [
-  { id: 'none',      label: 'None',      filters: {} },
-  { id: 'vivid',     label: 'Vivid',     filters: { saturation: 0.7, contrast: 0.2 } },
-  { id: 'matte',     label: 'Matte',     filters: { saturation: -0.2, contrast: 0.15, brightness: -0.05 } },
-  { id: 'cinematic', label: 'Cinematic', filters: { saturation: -0.3, contrast: 0.5, brightness: -0.1 } },
-  { id: 'bw',        label: 'B&W',       filters: { grayscale: true } },
-  { id: 'warm',      label: 'Warm',      filters: { hue: -0.1, saturation: 0.3, brightness: 0.05 } },
-  { id: 'cool',      label: 'Cool',      filters: { hue: 0.15, saturation: 0.1, brightness: -0.05 } },
-  { id: 'vintage',   label: 'Vintage',   filters: { sepia: true, brightness: -0.1 } },
-]
-
 export function applyPresetFilter(presetId) {
   const obj = canvas?.getActiveObject()
   if (!obj || obj._type === 'text' || obj._type === 'rect' || obj._type === 'circle' || obj._type === 'line') return
-
-  const preset = FILTER_PRESETS.find(p => p.id === presetId)
-  if (!preset) return
-
-  const F = fabric.Image.filters
-  const f = preset.filters
-
-  obj.filters = []
-  if (f.brightness)         obj.filters.push(new F.Brightness({ brightness: f.brightness }))
-  if (f.contrast)           obj.filters.push(new F.Contrast  ({ contrast:   f.contrast   }))
-  if (f.saturation)         obj.filters.push(new F.Saturation({ saturation: f.saturation }))
-  if (f.hue)                obj.filters.push(new F.HueRotation({ rotation:  f.hue        }))
-  if (f.grayscale)          obj.filters.push(new F.Grayscale())
-  if (f.sepia)              obj.filters.push(new F.Sepia())
-
-  obj.applyFilters()
+  ES.setPreset(obj, presetId)
   canvas.renderAll()
 }
 
@@ -758,17 +995,170 @@ export function sendToBack() {
 }
 
 // ── Getters ───────────────────────────────────────────────────────────────────
-export function getCanvas()   { return canvas }
-export function getScale()    { return canvasScale }
+export function getCanvas()       { return canvas }
+export function getScale()        { return canvasScale }
+export function getVideoEntry(id) { return videoRegistry.get(id) ?? null }
 export function toDataURL()   { return canvas.toDataURL({ format: 'png',  multiplier: 1 / canvasScale }) }
 export function exportFrame() { return canvas.toDataURL({ format: 'jpeg', quality: 0.92, multiplier: 1 / canvasScale }) }
 
+// Reused across export frames — allocated once per export resolution.
+let _exportSnapCanvas = null
+
+/**
+ * Render the current canvas state at full export resolution and return a
+ * transferable ImageBitmap for the export Worker.
+ *
+ * Uses Fabric's viewport-transform trick: temporarily resize the canvas to
+ * export dimensions, apply a scale-up viewport so every object renders at its
+ * native (non-display) coordinates, copy the pixels to a persistent snapshot
+ * canvas, then immediately restore the display canvas — all synchronously
+ * before yielding to the event loop. Quality is identical to toDataURL({
+ * multiplier }) but JPEG encoding is handled off-thread by the Worker.
+ */
+export async function snapshotFrameForExport() {
+  const { width: pw, height: ph } = State.project.resolution
+  const m = 1 / canvasScale   // viewport multiplier: display → native coords
+
+  if (!_exportSnapCanvas
+    || _exportSnapCanvas.width  !== pw
+    || _exportSnapCanvas.height !== ph) {
+    _exportSnapCanvas         = document.createElement('canvas')
+    _exportSnapCanvas.width   = pw
+    _exportSnapCanvas.height  = ph
+  }
+
+  const origW  = canvas.width
+  const origH  = canvas.height
+  const origVP = canvas.viewportTransform.slice()
+
+  // Resize Fabric canvas + apply export-scale viewport → objects render at native coords
+  canvas.setDimensions({ width: pw, height: ph })
+  canvas.setViewportTransform([m, 0, 0, m, 0, 0])
+  canvas.renderAll()
+
+  // Copy pixels synchronously before any async suspension
+  _exportSnapCanvas.getContext('2d').drawImage(canvas.lowerCanvasEl, 0, 0)
+
+  // Restore display state immediately
+  canvas.setDimensions({ width: origW, height: origH })
+  canvas.setViewportTransform(origVP)
+  canvas.renderAll()
+
+  // createImageBitmap on the snapshot (not the display canvas) — safe to reuse _exportSnapCanvas
+  return createImageBitmap(_exportSnapCanvas)
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/** Copy the current decoded frame of every visible video into its active canvas. */
+function _blitAllFrames() {
+  for (const [, entry] of videoRegistry) {
+    const { videoEl, offCtx, offCanvas, previewCtx, previewCanvas, isPreview } = entry
+    if (videoEl.readyState >= 2) {
+      if (isPreview) {
+        previewCtx.drawImage(videoEl, 0, 0, previewCanvas.width, previewCanvas.height)
+      } else {
+        offCtx.drawImage(videoEl, 0, 0, offCanvas.width, offCanvas.height)
+      }
+    }
+  }
+}
+
 function _storeOrigCoords(obj) {
   obj._origLeft   = obj.left   / canvasScale
   obj._origTop    = obj.top    / canvasScale
   obj._origScaleX = obj.scaleX / canvasScale
   obj._origScaleY = obj.scaleY / canvasScale
+}
+
+// ── Auto resize: reposition all objects for a new canvas resolution ───────────
+/**
+ * Called immediately after setResolution() so canvasScale is already updated.
+ *
+ * Strategy:
+ *  - Full-frame video/image (≥72% of old canvas): scale to COVER the new canvas + center.
+ *  - Everything else: map center proportionally, scale uniformly by min(newW/oldW, newH/oldH).
+ *  - Textboxes: update fontSize + wrap width directly; keep scaleX/Y = 1.
+ */
+export function autoResizeObjects(oldW, oldH, newW, newH) {
+  if (!canvas) return
+
+  const newCanvasScale = canvasScale              // updated by onResolutionChange
+  const oldCanvasScale = calcScale(null, oldW, oldH)
+
+  const ratioX       = newW / oldW
+  const ratioY       = newH / oldH
+  const uniformScale = Math.min(ratioX, ratioY)   // fit-inside ratio
+
+  for (const obj of canvas.getObjects()) {
+    const origLeft   = obj._origLeft   ?? (obj.left   / oldCanvasScale)
+    const origTop    = obj._origTop    ?? (obj.top    / oldCanvasScale)
+    const origScaleX = obj._origScaleX ?? (obj.scaleX / oldCanvasScale)
+    const origScaleY = obj._origScaleY ?? (obj.scaleY / oldCanvasScale)
+
+    // Native display size of the object
+    const nativeDisplayW = obj.width  * origScaleX
+    const nativeDisplayH = obj.height * origScaleY
+
+    // Full-frame detection: media objects that cover ≥72% of the old canvas
+    const isMedia      = obj._type === 'video' || obj._type === 'image'
+    const isFullFrame  = isMedia
+      && nativeDisplayW >= oldW * 0.72
+      && nativeDisplayH >= oldH * 0.72
+
+    let newOrigLeft, newOrigTop, newOrigScaleX, newOrigScaleY
+
+    if (isFullFrame) {
+      // Scale to COVER the new canvas, then center
+      const coverScale = Math.max(newW / obj.width, newH / obj.height)
+      newOrigScaleX = coverScale
+      newOrigScaleY = coverScale
+      newOrigLeft   = (newW - obj.width  * coverScale) / 2
+      newOrigTop    = (newH - obj.height * coverScale) / 2
+    } else {
+      // Map center proportionally, scale uniformly
+      const oldCenterX = origLeft + nativeDisplayW / 2
+      const oldCenterY = origTop  + nativeDisplayH / 2
+      const newCenterX = oldCenterX * ratioX
+      const newCenterY = oldCenterY * ratioY
+
+      newOrigScaleX = origScaleX * uniformScale
+      newOrigScaleY = origScaleY * uniformScale
+
+      const newNativeW = obj.width  * newOrigScaleX
+      const newNativeH = obj.height * newOrigScaleY
+      newOrigLeft = newCenterX - newNativeW / 2
+      newOrigTop  = newCenterY - newNativeH / 2
+    }
+
+    // Store updated native coords
+    obj._origLeft = newOrigLeft
+    obj._origTop  = newOrigTop
+
+    if (obj.type === 'textbox' && !isFullFrame) {
+      // For text: scale fontSize + wrap-width directly, keep scaleX/Y = 1
+      const nativeFontSize = obj.fontSize / oldCanvasScale
+      const nativeBoxWidth = obj.width    / oldCanvasScale
+      obj.fontSize = Math.round(nativeFontSize * uniformScale * newCanvasScale)
+      obj.width    = nativeBoxWidth * ratioX * newCanvasScale
+      obj._origScaleX = 1 / newCanvasScale
+      obj._origScaleY = 1 / newCanvasScale
+      obj.set({ left: newOrigLeft * newCanvasScale, top: newOrigTop * newCanvasScale, scaleX: 1, scaleY: 1 })
+    } else {
+      obj._origScaleX = newOrigScaleX
+      obj._origScaleY = newOrigScaleY
+      obj.set({
+        left:   newOrigLeft   * newCanvasScale,
+        top:    newOrigTop    * newCanvasScale,
+        scaleX: newOrigScaleX * newCanvasScale,
+        scaleY: newOrigScaleY * newCanvasScale,
+      })
+    }
+
+    obj.setCoords()
+  }
+
+  canvas.renderAll()
 }
 
 // ── Undo / redo: capture + restore ───────────────────────────────────────────
@@ -810,26 +1200,13 @@ export function captureObjects() {
       _transInDur:  obj._transInDur  ?? 0.3,
       _transOut:    obj._transOut    || 'none',
       _transOutDur: obj._transOutDur ?? 0.3,
-      // Fabric image filters (image / video only)
-      filters: _captureFilters(obj),
+      // Effect stack (image / video only) — replaces old flat 'filters' key
+      _effectStack: ES.captureStack(obj),
       // Keyframes
       _keyframes: KM.captureKeyframes(obj),
     }
   }
   return result
-}
-
-function _captureFilters(obj) {
-  const out = {}
-  for (const f of obj.filters || []) {
-    if (f instanceof fabric.Image.filters.Brightness)   out.brightness = f.brightness
-    if (f instanceof fabric.Image.filters.Contrast)     out.contrast   = f.contrast
-    if (f instanceof fabric.Image.filters.Saturation)   out.saturation = f.saturation
-    if (f instanceof fabric.Image.filters.HueRotation)  out.hue        = f.rotation
-    if (f instanceof fabric.Image.filters.Grayscale)    out.grayscale  = true
-    if (f instanceof fabric.Image.filters.Sepia)        out.sepia      = true
-  }
-  return out
 }
 
 /**
@@ -840,9 +1217,9 @@ export async function restoreObjects(objectSnaps, assets, tracks) {
   // Stop any RAF loop
   if (isPlaying) { isPlaying = false; if (rafId) { cancelAnimationFrame(rafId); rafId = null } }
 
-  // Tear down video elements
+  // Return video elements to cache (keeps them warm for immediate reuse on restore)
   for (const [, entry] of videoRegistry) {
-    try { entry.videoEl.pause(); entry.videoEl.src = '' } catch {}
+    try { VideoCache.release(entry.src, entry.videoEl) } catch {}
   }
   videoRegistry.clear()
 
@@ -911,18 +1288,14 @@ async function _restoreOne(clipId, snap, clip, asset) {
     obj._transOutDur = snap._transOutDur ?? 0.3
     // Restore keyframes
     KM.restoreKeyframes(obj, snap._keyframes)
-    // Restore filters on image/video objects
-    if (snap.filters && (snap._type === 'video' || snap._type === 'image')) {
-      obj.filters = []
-      const F = fabric.Image.filters
-      const { brightness, contrast, saturation, hue, grayscale, sepia } = snap.filters
-      if (brightness) obj.filters.push(new F.Brightness({ brightness }))
-      if (contrast)   obj.filters.push(new F.Contrast  ({ contrast   }))
-      if (saturation) obj.filters.push(new F.Saturation({ saturation }))
-      if (hue)        obj.filters.push(new F.HueRotation({ rotation: hue }))
-      if (grayscale)  obj.filters.push(new F.Grayscale())
-      if (sepia)      obj.filters.push(new F.Sepia())
-      obj.applyFilters()
+    // Restore effect stack on image/video objects
+    if (snap._type === 'video' || snap._type === 'image') {
+      if (snap._effectStack?.length > 0) {
+        ES.restoreStack(obj, snap._effectStack)
+      } else if (snap.filters && Object.values(snap.filters).some(Boolean)) {
+        // Backward compat: old saves stored a flat { brightness, contrast, ... } object
+        ES.migrateFromOldFilters(obj, snap.filters)
+      }
     }
   }
 
