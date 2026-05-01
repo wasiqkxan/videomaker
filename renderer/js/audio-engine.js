@@ -1,18 +1,14 @@
 /**
  * audio-engine.js — Web Audio API playback + waveform computation.
- * Phase 4.
- *
- * Audio clips live in the timeline (track-audio) with a file:// src.
- * This module loads each audio file into an AudioBuffer, computes a peak
- * waveform for the timeline visualiser, and schedules playback in sync with
- * the playhead.
+ * v2 additions: master volume GainNode, per-track background/ducking flag.
  */
 
 import { bus } from './state.js'
 
-let audioCtx = null
+let audioCtx   = null
+let masterGain = null   // master output GainNode
 
-// clipId → { buffer, source, gainNode, startTime, duration, waveform }
+// clipId → { buffer, source, gainNode, startTime, duration, waveform, ... }
 const registry = new Map()
 
 // ── Init ──────────────────────────────────────────────────────────────────────
@@ -38,7 +34,6 @@ export function init() {
     }
   })
 
-  // When an audio clip is split, register clip B sharing the same buffer
   bus.on('clip:split', ({ track, clipA, clipB }) => {
     if (track.type !== 'audio') return
     const eA = registry.get(clipA.id)
@@ -86,13 +81,35 @@ async function _load(clipId, src) {
 }
 
 // ── Playback ──────────────────────────────────────────────────────────────────
-export function startPlayback(playhead) {
+/**
+ * @param {number} playhead
+ * @param {Array}  tracks — State.tracks (used to detect background flag for ducking)
+ */
+export function startPlayback(playhead, tracks = []) {
   _ensureContext()
   if (audioCtx.state === 'suspended') audioCtx.resume()
 
   const now = audioCtx.currentTime
 
-  for (const [, entry] of registry) {
+  // Determine which clipIds are "background" (ducked when foreground plays)
+  const bgClipIds  = new Set()
+  const fgActive   = new Set()
+
+  for (const track of tracks) {
+    if (!track.type === 'audio') continue
+    for (const clip of track.clips) {
+      const localTime = (playhead - clip.startTime) + (clip.videoOffset || 0)
+      const active = localTime >= (clip.videoOffset || 0) && localTime < (clip.videoOffset || 0) + clip.duration
+      if (active) {
+        if (track.background) bgClipIds.add(clip.id)
+        else                   fgActive.add(clip.id)
+      }
+    }
+  }
+
+  const duckVolume = fgActive.size > 0 ? 0.2 : 1   // duck to 20% when fg audio is active
+
+  for (const [clipId, entry] of registry) {
     const offset    = entry.videoOffset || 0
     const localTime = (playhead - entry.startTime) + offset
     if (localTime < offset || localTime >= offset + entry.duration) continue
@@ -101,19 +118,21 @@ export function startPlayback(playhead) {
     const gainNode = audioCtx.createGain()
     source.buffer  = entry.buffer
     source.connect(gainNode)
-    gainNode.connect(audioCtx.destination)
+    gainNode.connect(masterGain)
 
-    const vol     = entry.volume  ?? 1
+    const vol     = entry.volume ?? 1
     const fadeIn  = entry.fadeIn  ?? 0
     const fadeOut = entry.fadeOut ?? 0
     const remain  = entry.duration - (localTime - offset)
 
-    // Schedule volume ramp
-    gainNode.gain.setValueAtTime(fadeIn > 0 ? 0 : vol, now)
-    if (fadeIn > 0)  gainNode.gain.linearRampToValueAtTime(vol, now + fadeIn)
+    // Apply ducking if this is a background track clip
+    const effectiveVol = bgClipIds.has(clipId) ? vol * duckVolume : vol
+
+    gainNode.gain.setValueAtTime(fadeIn > 0 ? 0 : effectiveVol, now)
+    if (fadeIn > 0)  gainNode.gain.linearRampToValueAtTime(effectiveVol, now + fadeIn)
     if (fadeOut > 0) {
       const fadeStart = Math.max(now, now + remain - fadeOut)
-      gainNode.gain.setValueAtTime(vol, fadeStart)
+      gainNode.gain.setValueAtTime(effectiveVol, fadeStart)
       gainNode.gain.linearRampToValueAtTime(0, now + remain)
     }
 
@@ -139,9 +158,24 @@ export function stopPlayback() {
   }
 }
 
+// ── Master Volume ─────────────────────────────────────────────────────────────
+export function setMasterVolume(vol) {
+  _ensureContext()
+  masterGain.gain.setValueAtTime(Math.max(0, Math.min(2, vol)), audioCtx.currentTime)
+}
+
+export function getMasterVolume() {
+  return masterGain?.gain.value ?? 1
+}
+
 // ── Getters ───────────────────────────────────────────────────────────────────
 export function getWaveform(clipId) {
   return registry.get(clipId)?.waveform ?? null
+}
+
+/** Get the AudioBuffer for a clip (used by AutoCut / Beat Detection) */
+export function getBuffer(clipId) {
+  return registry.get(clipId)?.buffer ?? null
 }
 
 export function unload(clipId) {
@@ -151,24 +185,16 @@ export function unload(clipId) {
   registry.delete(clipId)
 }
 
-/**
- * After an undo/redo restore, sync the audio registry to the current State.
- * - Removes registry entries for clips that no longer exist.
- * - Re-emits 'audio:load' for audio clips that are missing from the registry.
- */
 export function syncToState(tracks, assets) {
-  // Build set of all clip IDs that currently exist
   const activeIds = new Set()
   for (const track of tracks) {
     for (const clip of track.clips) activeIds.add(clip.id)
   }
 
-  // Evict stale entries
   for (const [id] of registry) {
     if (!activeIds.has(id)) unload(id)
   }
 
-  // Ensure every audio clip has a registry entry
   for (const track of tracks) {
     if (track.type !== 'audio') continue
     for (const clip of track.clips) {
@@ -193,7 +219,12 @@ export function syncToState(tracks, assets) {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function _ensureContext() {
-  if (!audioCtx) audioCtx = new AudioContext()
+  if (!audioCtx) {
+    audioCtx   = new AudioContext()
+    masterGain = audioCtx.createGain()
+    masterGain.gain.value = 1
+    masterGain.connect(audioCtx.destination)
+  }
 }
 
 function _computeWaveform(buffer, samples) {

@@ -30,4 +30,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ── Auto-captions ─────────────────────────────────────────────────────────────
   transcribeAudio: (opts) => ipcRenderer.invoke('captions:transcribe', opts),
   parseSRT:        (p)    => ipcRenderer.invoke('captions:parseSRT',   p),
+
+  // ── AI Talking Avatar ──────────────────────────────────────────────────────
+  aiCheckReady:      ()       => ipcRenderer.invoke('ai:checkReady'),
+  aiListVoices:      ()       => ipcRenderer.invoke('ai:listVoices'),
+  aiGenerateAvatar:  (config) => ipcRenderer.invoke('ai:generateAvatar', config),
+  aiCancelAvatar:    ()       => ipcRenderer.send('ai:cancelAvatar'),
+  aiPreviewVoice:    (opts)   => ipcRenderer.invoke('ai:previewVoice', opts),
+  onAiProgress:      (cb)     => ipcRenderer.on('ai:progress', (_, d) => cb(d)),
+  onAiDone:          (cb)     => ipcRenderer.once('ai:done',   (_, d) => cb(d)),
+  onAiError:         (cb)     => ipcRenderer.once('ai:error',  (_, d) => cb(d)),
+
+  // ── Long Video → Shorts ────────────────────────────────────────────────────
+  detectScenes:      (videoPath) => ipcRenderer.invoke('shorts:detectScenes', videoPath),
+  onShortsProgress:  (cb)        => ipcRenderer.on('shorts:progress', (_, d) => cb(d)),
+
+  // ── Background Removal ─────────────────────────────────────────────────────
+  aiBgRemove:         (config) => ipcRenderer.invoke('ai:removeBackground', config),
+  aiBgRemoveCancel:   ()       => ipcRenderer.send('ai:cancelBgRemoval'),
+  onBgRemoveProgress: (cb)     => ipcRenderer.on('bgr:progress',   (_, d) => cb(d)),
+  onBgRemoveDone:     (cb)     => ipcRenderer.once('bgr:done',     (_, d) => cb(d)),
+  onBgRemoveError:    (cb)     => ipcRenderer.once('bgr:error',    (_, d) => cb(d)),
 })

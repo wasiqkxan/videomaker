@@ -1,24 +1,28 @@
 /**
- * export-engine.js — Renderer-side export orchestrator.
- * Phase 5.
+ * export-engine.js — Frame-capture loop with background Worker encoding.
  *
- * Drives the frame-capture loop:
- *   1. captureOriginals() so applyFrameState has resting positions
- *   2. For each frame at t = f / fps:
- *        a. applyFrameState(t)  — set objects to their animated position
- *        b. seekVideosToFrame(t) — async seek video elements
- *        c. exportFrame()        — canvas.toDataURL JPEG
- *        d. sendExportFrame()    — IPC to main → FFmpeg stdin
- *   3. finalizeExport()          — close FFmpeg stdin, wait for done
+ * Pipeline per frame:
+ *   1. applyFrameState(t) + renderActiveCaption(t) + seekVideosToFrame(t)
+ *   2. snapshotFrameForExport() — Fabric re-renders at export res → ImageBitmap
+ *   3. ImageBitmap transferred to export-worker.js (zero-copy Transferable)
+ *   4. Worker encodes JPEG via OffscreenCanvas.convertToBlob() — off main thread
+ *   5. Worker posts base64 back → IPC → FFmpeg stdin
  *
- * The main process handles the actual FFmpeg spawn (src/exporter.js).
+ * The renderer main thread is free during step 4, handling UI paint + input events.
+ * A MessageChannel yield between frames drains queued events without setTimeout's
+ * 4 ms minimum delay.
  */
 
-import { State } from './state.js'
-import * as CM       from './canvas-manager.js'
-import * as Animator from './animator.js'
+import { State }           from './state.js'
+import * as CM             from './canvas-manager.js'
+import * as Animator       from './animator.js'
+import * as CaptionEngine  from './caption-engine.js'
 
 let _cancelled = false
+
+// Zero-delay event-loop yield via MessageChannel (avoids 4 ms setTimeout floor)
+const { port1, port2 } = new MessageChannel()
+const _yield = () => new Promise(r => { port1.onmessage = r; port2.postMessage(null) })
 
 export async function run({ outputPath, fps, crf, onProgress, onError }) {
   _cancelled = false
@@ -26,7 +30,6 @@ export async function run({ outputPath, fps, crf, onProgress, onError }) {
   const { duration, resolution } = State.project
   const totalFrames = Math.ceil(duration * fps)
 
-  // Collect audio tracks
   const audioTracks = []
   for (const track of State.tracks) {
     if (track.type !== 'audio') continue
@@ -42,8 +45,36 @@ export async function run({ outputPath, fps, crf, onProgress, onError }) {
     }
   }
 
+  // ── Spin up the encoding Worker ──────────────────────────────────────────────
+  const worker    = new Worker(new URL('./export-worker.js', import.meta.url))
+  const offscreen = new OffscreenCanvas(resolution.width, resolution.height)
+
+  await new Promise(resolve => {
+    worker.onmessage = ({ data }) => { if (data.type === 'ready') resolve() }
+    worker.postMessage({ type: 'init', canvas: offscreen }, [offscreen])
+  })
+
+  // Sequential per-frame encode: one bitmap in-flight at a time → ordered IPC delivery
+  let _resolveFrame = null
+  let _rejectFrame  = null
+
+  worker.onmessage = ({ data }) => {
+    if (data.type === 'encoded') _resolveFrame?.(data.base64)
+  }
+  worker.onerror = (e) => {
+    _rejectFrame?.(new Error(e.message ?? 'Export worker error'))
+  }
+
+  const encodeFrame = (bitmap) =>
+    new Promise((resolve, reject) => {
+      _resolveFrame = resolve
+      _rejectFrame  = reject
+      worker.postMessage({ type: 'frame', bitmap }, [bitmap])
+    })
+
   try {
-    // Tell main process to spin up FFmpeg
+    CM.stopPlayback()
+
     onProgress(0, 'Starting FFmpeg…')
     await window.electronAPI.startFFmpeg({
       outputPath,
@@ -55,13 +86,12 @@ export async function run({ outputPath, fps, crf, onProgress, onError }) {
       totalFrames,
     })
 
-    // Snapshot resting state — must happen before any applyFrameState calls
     Animator.captureOriginals()
 
-    // Frame loop — yield to the event loop every 5 frames so the UI stays responsive
     for (let f = 0; f < totalFrames; f++) {
       if (_cancelled) {
         await window.electronAPI.cancelExport()
+        worker.terminate()
         onError('Export cancelled')
         return
       }
@@ -69,21 +99,22 @@ export async function run({ outputPath, fps, crf, onProgress, onError }) {
       const t = f / fps
 
       Animator.applyFrameState(t)
+      CaptionEngine.renderActiveCaption(t)
       await CM.seekVideosToFrame(t)
 
-      const dataUrl = CM.exportFrame()
-      const base64  = dataUrl.split(',')[1]
+      // Snapshot at export resolution → transfer to Worker for off-thread JPEG encode
+      const bitmap = await CM.snapshotFrameForExport()
+      const base64 = await encodeFrame(bitmap)
       await window.electronAPI.sendExportFrame(base64)
 
-      const pct = Math.round((f / totalFrames) * 88)
-      onProgress(pct, `Encoding frame ${f + 1} / ${totalFrames}`)
+      onProgress(Math.round((f / totalFrames) * 88), `Encoding frame ${f + 1} / ${totalFrames}`)
 
-      // Yield every 2 frames so the renderer thread can process paint + input events
-      if (f % 2 === 1) await new Promise(r => setTimeout(r, 0))
+      // Yield to event loop every frame so UI paint + input events are processed
+      await _yield()
     }
 
-    // Restore canvas to resting state so editing is unaffected
     Animator.resetToOriginals()
+    worker.terminate()
 
     onProgress(92, 'Muxing audio…')
     await window.electronAPI.finalizeExport()
@@ -91,6 +122,7 @@ export async function run({ outputPath, fps, crf, onProgress, onError }) {
 
   } catch (err) {
     Animator.resetToOriginals()
+    worker.terminate()
     onError(err.message || String(err))
   }
 }

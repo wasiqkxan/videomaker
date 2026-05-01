@@ -38,48 +38,62 @@
     <div class="tb-divider"></div>
 
     <div class="tb-group">
-      <button class="tb-btn" id="btn-undo" title="Undo (Ctrl+Z)" disabled>
-        <i class="ico">↩</i> Undo
-      </button>
-      <button class="tb-btn" id="btn-redo" title="Redo (Ctrl+Shift+Z)" disabled>
-        <i class="ico">↪</i> Redo
-      </button>
+      <button class="tb-btn tb-icon-btn" id="btn-undo" title="Undo (Ctrl+Z)" disabled><i class="ico">↩</i></button>
+      <button class="tb-btn tb-icon-btn" id="btn-redo" title="Redo (Ctrl+Shift+Z)" disabled><i class="ico">↪</i></button>
     </div>
 
     <div class="tb-divider"></div>
 
     <div class="tb-group">
-      <button class="tb-btn" id="btn-save" title="Save Project (Ctrl+S)">
-        <i class="ico">💾</i> Save
-      </button>
-      <button class="tb-btn" id="btn-load" title="Open Project (Ctrl+O)">
-        <i class="ico">📂</i> Open
-      </button>
+      <button class="tb-btn tb-icon-btn" id="btn-save" title="Save Project (Ctrl+S)"><i class="ico">💾</i></button>
+      <button class="tb-btn tb-icon-btn" id="btn-load" title="Open Project (Ctrl+O)"><i class="ico">📂</i></button>
     </div>
 
     <div class="tb-divider"></div>
 
-    <div class="tb-group">
-      <button class="tb-btn" id="btn-bg" title="Canvas Background">
-        <i class="ico">🎨</i> Background
+    <!-- More overflow dropdown -->
+    <div class="tb-dropdown" id="tb-more-dropdown">
+      <button class="tb-btn" id="btn-more-toggle" title="More tools">
+        <i class="ico">⋯</i> More <i class="ico tb-caret">▾</i>
       </button>
-      <button class="tb-btn" id="btn-res" title="Project Resolution">
-        <i class="ico">⊞</i> <span id="res-label">1920×1080</span>
-      </button>
-    </div>
-
-    <div class="tb-divider"></div>
-
-    <div class="tb-group">
-      <button class="tb-btn" id="btn-templates" title="Apply a built-in template">
-        <i class="ico">🗂</i> Templates
-      </button>
-      <button class="tb-btn" id="btn-captions" title="Auto-captions / import SRT">
-        <i class="ico">💬</i> Captions
-      </button>
-      <button class="tb-btn" id="btn-history" title="Version history">
-        <i class="ico">🕐</i> History
-      </button>
+      <div class="tb-dropdown-menu" id="tb-more-menu">
+        <button class="tb-dropdown-item" id="btn-bg" title="Canvas Background">
+          <i class="ico">🎨</i> Background
+        </button>
+        <button class="tb-dropdown-item" id="btn-res" title="Project Resolution">
+          <i class="ico">⊞</i> Resolution <span id="res-label" class="tb-dropdown-badge">1920×1080</span>
+        </button>
+        <div class="tb-dropdown-sep"></div>
+        <button class="tb-dropdown-item" id="btn-templates" title="Apply a built-in template">
+          <i class="ico">🗂</i> Templates
+        </button>
+        <button class="tb-dropdown-item" id="btn-captions" title="Auto-captions / import SRT">
+          <i class="ico">💬</i> Captions
+        </button>
+        <button class="tb-dropdown-item" id="btn-autocut" title="AutoCut — remove silence / detect beats">
+          <i class="ico">✂</i> AutoCut
+        </button>
+        <div class="tb-dropdown-sep"></div>
+        <button class="tb-dropdown-item" id="btn-safe-zones" title="Safe zone overlays (TikTok / YouTube / Instagram)">
+          <i class="ico">📐</i> Safe Zones
+        </button>
+        <button class="tb-dropdown-item" id="btn-history" title="Version history">
+          <i class="ico">🕐</i> History
+        </button>
+        <div class="tb-dropdown-sep"></div>
+        <button class="tb-dropdown-item" id="btn-talking-scene" title="Talking Scene — speaker + captions layout">
+          <i class="ico">🎙</i> Talking Scene
+        </button>
+        <button class="tb-dropdown-item" id="btn-ai-avatar" title="AI Talking Avatar — generate lip-synced video from script">
+          <i class="ico">🤖</i> AI Avatar
+        </button>
+        <button class="tb-dropdown-item" id="btn-shorts" title="Long Video → Shorts — detect highlight clips">
+          <i class="ico">✂</i> Video → Shorts
+        </button>
+        <button class="tb-dropdown-item" id="btn-bg-remove" title="AI Background Removal — remove background from video or image">
+          <i class="ico">🪄</i> Background Removal
+        </button>
+      </div>
     </div>
 
     <div class="tb-spacer"></div>
@@ -101,21 +115,63 @@
     <div id="panel-assets" class="side-panel">
       <div class="panel-hdr">
         <span>Assets</span>
-        <button class="panel-hdr-btn" id="btn-add-asset" title="Import media">+</button>
+        <div style="display:flex;gap:4px;align-items:center">
+          <button class="panel-hdr-btn" id="btn-asset-view" title="Toggle grid / list view">⊞</button>
+          <button class="panel-hdr-btn" id="btn-add-asset" title="Import media">+</button>
+        </div>
       </div>
       <div class="panel-tabs">
         <button class="ptab active" data-tab="media">Media</button>
         <button class="ptab"        data-tab="audio">Audio</button>
+        <button class="ptab"        data-tab="templates">Templates</button>
+      </div>
+      <div class="asset-sort-bar" id="asset-sort-bar">
+        <span class="asset-sort-lbl">Sort:</span>
+        <button class="asset-sort-btn active" data-sort="recent">Recent</button>
+        <button class="asset-sort-btn"        data-sort="name">Name</button>
+        <button class="asset-sort-btn"        data-sort="type">Type</button>
       </div>
       <div id="asset-list"></div>
     </div>
 
     <!-- Center: Canvas viewport -->
     <div id="canvas-area">
+
+      <!-- Canvas controls top overlay -->
+      <div id="canvas-controls">
+        <div class="cc-group">
+          <button class="cc-btn" id="cc-zoom-out" title="Zoom out">−</button>
+          <input id="cc-zoom-slider" type="range" min="10" max="300" step="5" value="100" />
+          <button class="cc-btn" id="cc-zoom-in" title="Zoom in">+</button>
+          <span id="cc-zoom-pct">100%</span>
+        </div>
+        <div class="cc-sep"></div>
+        <button class="cc-btn" id="cc-fit" title="Fit canvas to screen">⊡ Fit</button>
+        <button class="cc-btn" id="cc-center" title="Center canvas">⊕ Center</button>
+        <div class="cc-sep"></div>
+        <button class="cc-btn" id="cc-safezone" title="Toggle safe zone overlay">📐 Safe Zone</button>
+      </div>
+
       <div id="canvas-viewport">
         <div id="canvas-wrap">
           <canvas id="main-canvas"></canvas>
         </div>
+      </div>
+      <!-- Empty state — shown when no clips have been added yet -->
+      <div id="empty-state">
+        <div class="empty-state-icon">▶</div>
+        <h2 class="empty-state-title">Start your video</h2>
+        <p class="empty-state-desc">Import images, videos, or audio to get started</p>
+        <button class="tb-btn accent empty-state-cta" id="btn-empty-import">
+          <i class="ico">⊕</i> Import Media
+        </button>
+      </div>
+
+      <!-- HUD overlays: resolution badge (bottom-left) + zoom % (bottom-right) -->
+      <div id="canvas-hud">
+        <span id="canvas-res-badge">1920×1080 · 30fps</span>
+        <span id="canvas-preview-badge" class="hidden">PREVIEW ½×</span>
+        <span id="canvas-zoom-badge">100%</span>
       </div>
       <!-- Shown during export to block canvas interaction -->
       <div id="export-canvas-lock" class="hidden">
@@ -147,11 +203,17 @@
       <input id="tl-zoom" type="range" min="40" max="400" step="10" value="100" />
       <span class="tl-sep"></span>
       <button class="tl-ctrl-btn" id="btn-split" title="Split clip at playhead (S)">✂ Split</button>
+      <button class="tl-ctrl-btn" id="btn-ripple" title="Ripple Edit: OFF — moving a clip shifts all clips after it">⇄ Ripple</button>
       <button class="tl-ctrl-btn" id="btn-add-track" title="Add track">+ Track</button>
+      <div class="tl-spacer"></div>
       <span class="tl-sep"></span>
       <label class="tl-lbl" title="Auto cross-fade duration between adjacent clips (0 = off)">XFade</label>
       <input id="tl-crossfade" type="number" min="0" max="2" step="0.1" value="0" style="width:46px" />
       <span class="tl-unit">s</span>
+      <span class="tl-sep"></span>
+      <label class="tl-lbl" title="Master output volume (all audio)">🔊</label>
+      <input id="tl-master-vol" type="range" min="0" max="1.5" step="0.05" value="1" style="width:70px" title="Master Volume" />
+      <span id="tl-master-vol-val" class="tl-unit">100%</span>
     </div>
 
     <div id="timeline">
@@ -159,7 +221,7 @@
       <div id="tl-scroll-area">
         <div id="tl-ruler"></div>
         <div id="tl-tracks"><!-- filled by timeline.js --></div>
-        <div id="tl-playhead"><div id="tl-ph-head"></div></div>
+        <div id="tl-playhead"><div id="tl-ph-head"><span id="tl-ph-tooltip">0:00.0</span></div></div>
       </div>
     </div>
   </div>
@@ -207,18 +269,45 @@
   <div class="modal-box">
     <div class="modal-hdr">Project Resolution <button class="modal-x" data-close="modal-res">✕</button></div>
     <div class="modal-body">
+      <div class="res-section-label">Presets (fill inputs only)</div>
       <div class="res-presets">
-        <button class="res-preset" data-w="1080" data-h="1920">9:16 · 1080×1920 (Mobile)</button>
-        <button class="res-preset" data-w="1080" data-h="1080">1:1 · 1080×1080 (Square)</button>
-        <button class="res-preset" data-w="1920" data-h="1080">16:9 · 1920×1080 (HD)</button>
-        <button class="res-preset" data-w="1280" data-h="720">16:9 · 1280×720 (720p)</button>
-        <button class="res-preset" data-w="2560" data-h="1440">16:9 · 2560×1440 (2K)</button>
+        <button class="res-preset" data-w="1080" data-h="1920">9:16 · 1080×1920</button>
+        <button class="res-preset" data-w="1080" data-h="1080">1:1 · 1080×1080</button>
+        <button class="res-preset" data-w="1920" data-h="1080">16:9 · 1920×1080</button>
+        <button class="res-preset" data-w="1280" data-h="720">16:9 · 1280×720</button>
+        <button class="res-preset" data-w="2560" data-h="1440">16:9 · 2560×1440</button>
       </div>
       <div class="res-custom">
         <label>Custom W</label><input id="res-w" type="number" value="1080" min="100" max="7680"/>
         <label>H</label>       <input id="res-h" type="number" value="1920" min="100" max="7680"/>
       </div>
-      <button class="tb-btn accent" id="res-apply">Apply</button>
+      <button class="tb-btn accent" id="res-apply">Apply (no reframe)</button>
+
+      <div class="res-divider"></div>
+
+      <div class="res-section-label">Auto-Reframe <span class="res-section-hint">— resizes canvas AND repositions objects intelligently</span></div>
+      <div class="res-reframe-grid">
+        <button class="res-reframe" data-w="1080" data-h="1920">
+          <span class="reframe-icon">📱</span>
+          <span class="reframe-label">9:16 TikTok / Reels</span>
+          <span class="reframe-dim">1080×1920</span>
+        </button>
+        <button class="res-reframe" data-w="1920" data-h="1080">
+          <span class="reframe-icon">🖥</span>
+          <span class="reframe-label">16:9 YouTube / HD</span>
+          <span class="reframe-dim">1920×1080</span>
+        </button>
+        <button class="res-reframe" data-w="1080" data-h="1080">
+          <span class="reframe-icon">⬛</span>
+          <span class="reframe-label">1:1 Square</span>
+          <span class="reframe-dim">1080×1080</span>
+        </button>
+        <button class="res-reframe" data-w="1080" data-h="1350">
+          <span class="reframe-icon">📸</span>
+          <span class="reframe-label">4:5 Instagram Portrait</span>
+          <span class="reframe-dim">1080×1350</span>
+        </button>
+      </div>
     </div>
   </div>
 </div>
@@ -354,6 +443,84 @@
   </div>
 </div>
 
+<!-- AutoCut Modal -->
+<div id="modal-autocut" class="modal hidden">
+  <div class="modal-box" style="max-width:500px">
+    <div class="modal-hdr">AutoCut <button class="modal-x" data-close="modal-autocut">✕</button></div>
+    <div class="modal-body">
+      <div class="modal-tabs" style="margin-bottom:12px">
+        <button class="mtab active" data-ac-tab="silence">Silence Removal</button>
+        <button class="mtab"        data-ac-tab="beats">Beat Detection</button>
+      </div>
+
+      <!-- Silence Removal tab -->
+      <div id="ac-silence-sec">
+        <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px">
+          Analyzes the selected audio clip and splits/removes silent sections.
+        </p>
+        <div class="props-row" style="margin-bottom:8px">
+          <label style="width:120px;font-size:12px;color:var(--text-muted)">Threshold (dB)</label>
+          <input id="ac-threshold" class="props-input" type="number" min="-70" max="-10" step="1" value="-40" style="width:70px" />
+          <span style="font-size:11px;color:var(--text-muted);margin-left:4px">dB (louder = −10, quieter = −60)</span>
+        </div>
+        <div class="props-row" style="margin-bottom:12px">
+          <label style="width:120px;font-size:12px;color:var(--text-muted)">Min silence (s)</label>
+          <input id="ac-min-silence" class="props-input" type="number" min="0.1" max="5" step="0.1" value="0.3" style="width:70px" />
+        </div>
+        <div class="props-row" style="margin-bottom:12px">
+          <label style="width:120px;font-size:12px;color:var(--text-muted)">Action</label>
+          <select id="ac-action" style="flex:1;background:var(--bg-input);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:5px 8px;font-size:12px">
+            <option value="split">Split at silence boundaries</option>
+            <option value="remove">Split + remove silent clips</option>
+          </select>
+        </div>
+        <div id="ac-clip-info" style="font-size:11px;color:var(--text-muted);margin-bottom:10px">No audio clip selected.</div>
+        <button class="tb-btn accent" id="ac-run-silence">Run AutoCut</button>
+        <div id="ac-status" style="font-size:11px;color:var(--text-muted);margin-top:8px"></div>
+      </div>
+
+      <!-- Beat Detection tab -->
+      <div id="ac-beats-sec" class="hidden">
+        <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px">
+          Detects beats in the selected audio clip. Beat markers appear on the timeline ruler.
+          Optionally split all clips at beat positions.
+        </p>
+        <div class="props-row" style="margin-bottom:12px">
+          <label style="width:120px;font-size:12px;color:var(--text-muted)">Sensitivity</label>
+          <input id="ac-beat-sens" type="range" class="props-range" min="0.1" max="0.9" step="0.05" value="0.5" style="flex:1" />
+          <span id="ac-beat-sens-val" style="font-size:11px;color:var(--text-muted);min-width:30px;text-align:right">0.5</span>
+        </div>
+        <div id="ac-beat-clip-info" style="font-size:11px;color:var(--text-muted);margin-bottom:10px">No audio clip selected.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="tb-btn accent" id="ac-run-beats">Detect Beats</button>
+          <button class="tb-btn" id="ac-split-beats" disabled>Split at Beats</button>
+          <button class="tb-btn" id="ac-clear-beats" style="color:var(--danger);border-color:var(--danger)">Clear Markers</button>
+        </div>
+        <div id="ac-beats-status" style="font-size:11px;color:var(--text-muted);margin-top:8px"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Safe Zones Modal -->
+<div id="modal-safezones" class="modal hidden">
+  <div class="modal-box" style="max-width:360px">
+    <div class="modal-hdr">Safe Zones <button class="modal-x" data-close="modal-safezones">✕</button></div>
+    <div class="modal-body">
+      <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px">
+        Show platform-specific UI safe area guides on the canvas.
+        Dashed border indicates the recommended content area.
+      </p>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button class="tb-btn sz-btn" data-mode="tiktok">📱 TikTok (9:16)</button>
+        <button class="tb-btn sz-btn" data-mode="youtube">▶ YouTube (16:9)</button>
+        <button class="tb-btn sz-btn" data-mode="instagram">📷 Instagram Reels</button>
+        <button class="tb-btn sz-btn" data-mode="" style="color:var(--danger);border-color:var(--danger)">Hide Safe Zones</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Version History Panel (slide-in from right) -->
 <div id="panel-history" class="history-panel hidden">
   <div class="panel-hdr" style="display:flex;justify-content:space-between;align-items:center">
@@ -366,6 +533,419 @@
     <button class="tb-btn" id="btn-save-version" style="margin-left:6px;font-size:11px">Save</button>
   </div>
   <div id="history-list" style="overflow-y:auto;flex:1;padding:6px 0"></div>
+</div>
+
+<!-- Talking Scene Modal -->
+<div id="modal-talking-scene" class="modal hidden">
+  <div class="modal-box" style="max-width:520px">
+    <div class="modal-hdr">
+      🎙 Talking Scene
+      <button class="modal-x" data-close="modal-talking-scene">✕</button>
+    </div>
+    <div class="modal-body">
+
+      <!-- Step 1: Select speaker video -->
+      <div id="ts-step1" class="ts-step">
+        <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px">
+          Choose a speaker video from your imported assets. The video will be placed and
+          sized automatically according to the layout you pick next.
+        </p>
+        <div id="ts-asset-list" class="ts-asset-list">
+          <p class="props-empty" style="padding:12px">No video assets yet. Import a video first.</p>
+        </div>
+        <div style="display:flex;justify-content:flex-end;margin-top:14px">
+          <button class="tb-btn accent" id="ts-step1-next" disabled>Next: Choose Layout →</button>
+        </div>
+      </div>
+
+      <!-- Step 2: Choose layout -->
+      <div id="ts-step2" class="ts-step hidden">
+        <p style="font-size:12px;color:var(--text-muted);margin:0 0 14px">
+          Choose how the speaker and captions are arranged on screen.
+        </p>
+        <div class="ts-layout-grid">
+          <div class="ts-layout-card selected" data-layout="speaker-left">
+            <div class="ts-layout-preview">
+              <div class="ts-lp-speaker ts-lp-left"></div>
+              <div class="ts-lp-caption ts-lp-right"></div>
+            </div>
+            <div class="ts-layout-label">Speaker Left</div>
+            <div class="ts-layout-desc">Speaker on left · Captions on right</div>
+          </div>
+          <div class="ts-layout-card" data-layout="speaker-right">
+            <div class="ts-layout-preview">
+              <div class="ts-lp-caption ts-lp-left"></div>
+              <div class="ts-lp-speaker ts-lp-right"></div>
+            </div>
+            <div class="ts-layout-label">Speaker Right</div>
+            <div class="ts-layout-desc">Speaker on right · Captions on left</div>
+          </div>
+        </div>
+        <p style="font-size:11px;color:var(--text-muted);margin:14px 0 0">
+          After setup, click any clip on the Overlays track with <strong>role: caption</strong>
+          to edit its text, style, and color in the Properties panel.
+        </p>
+        <div style="display:flex;gap:8px;margin-top:16px">
+          <button class="tb-btn" id="ts-step2-back">← Back</button>
+          <button class="tb-btn accent" id="ts-step2-apply" style="flex:1">Apply Layout →</button>
+        </div>
+      </div>
+
+      <!-- Active scene controls (shown when scene is active) -->
+      <div id="btn-ts-disable-wrap" class="hidden" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+        <p style="font-size:12px;color:var(--text-muted);margin:0 0 10px">
+          Talking Scene is active. Add caption clips below, or import captions via
+          <strong>More → Captions</strong>.
+        </p>
+        <div style="display:flex;gap:8px;margin-bottom:8px">
+          <button class="tb-btn accent" id="btn-ts-add-caption" style="flex:1">
+            + Add Caption at Playhead
+          </button>
+        </div>
+        <button class="tb-btn" id="btn-ts-disable"
+                style="color:var(--danger);border-color:var(--danger);width:100%">
+          Disable Talking Scene
+        </button>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- AI Talking Avatar Modal -->
+<div id="modal-ai-avatar" class="modal hidden">
+  <div class="modal-box" style="max-width:580px">
+    <div class="modal-hdr">
+      🤖 AI Talking Avatar v2
+      <button class="modal-x" data-close="modal-ai-avatar">✕</button>
+    </div>
+    <div class="modal-body">
+
+      <!-- Step 1: Select avatar video + preset + engine -->
+      <div id="av-step1" class="av-step">
+        <p style="font-size:12px;color:var(--text-muted);margin:0 0 10px">
+          Choose a video of a person. The AI animates their face with lip-sync and optional head motion.
+        </p>
+        <div id="av-asset-list" class="ts-asset-list" style="max-height:160px"></div>
+
+        <!-- Avatar Presets -->
+        <div class="props-sec" style="margin-top:12px">
+          <div class="props-lbl">Avatar Preset</div>
+          <div id="av-presets" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px">
+            <!-- Injected by JS -->
+          </div>
+        </div>
+
+        <!-- Motion Engine -->
+        <div class="props-sec" style="margin-top:10px">
+          <div class="props-lbl">Motion Engine</div>
+          <div style="display:flex;gap:14px;margin-top:6px">
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+              <input type="radio" name="av-engine" id="av-engine-wav2lip" value="wav2lip" checked>
+              <span><strong>Wav2Lip</strong> <span style="font-size:10px;color:var(--text-muted)">(lips only, faster)</span></span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+              <input type="radio" name="av-engine" id="av-engine-sadtalker" value="sadtalker">
+              <span><strong>SadTalker</strong> <span style="font-size:10px;color:var(--text-muted)">(lips + head motion)</span></span>
+            </label>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px">
+          <button class="tb-btn" id="av-setup-btn" style="font-size:11px;color:var(--text-muted)">⚙ Check Setup</button>
+          <button class="tb-btn accent" id="av-step1-next" disabled>Next: Write Script →</button>
+        </div>
+      </div>
+
+      <!-- Step 2: Script + language + voice + motion style -->
+      <div id="av-step2" class="av-step hidden">
+
+        <!-- Single / Batch mode toggle -->
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <span style="font-size:11px;color:var(--text-muted)">Mode</span>
+          <div style="display:flex;gap:1px;background:var(--bg-input);border:1px solid var(--border);border-radius:5px;padding:2px">
+            <button id="av-mode-single-btn"
+              style="font-size:11px;padding:3px 12px;border-radius:3px;background:var(--accent);color:#fff;border:none;cursor:pointer;transition:background .15s,color .15s">
+              Single
+            </button>
+            <button id="av-mode-batch-btn"
+              style="font-size:11px;padding:3px 12px;border-radius:3px;background:transparent;color:var(--text-muted);border:none;cursor:pointer;transition:background .15s,color .15s">
+              Batch
+            </button>
+          </div>
+        </div>
+
+        <!-- ── SINGLE MODE ─────────────────────────────────────── -->
+        <div id="av-single-section">
+          <div class="props-sec">
+            <div class="props-lbl">Script</div>
+            <textarea id="av-script" class="props-input" rows="5" placeholder="Type your script here…"
+              style="width:100%;resize:vertical;font-size:12px;line-height:1.5"></textarea>
+            <div style="display:flex;justify-content:space-between;margin-top:4px">
+              <span id="av-char-count" style="font-size:11px;color:var(--text-muted)">0 chars</span>
+              <span id="av-est-time"   style="font-size:11px;color:var(--text-muted)"></span>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:10px;align-items:flex-start">
+            <!-- Language filter -->
+            <div class="props-sec" style="flex:0 0 130px">
+              <div class="props-lbl">Language</div>
+              <select id="av-language-select"
+                style="width:100%;background:var(--bg-input);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:6px 8px;font-size:12px">
+                <option value="">All</option>
+                <option value="en">English</option>
+                <option value="es">Spanish</option>
+                <option value="fr">French</option>
+                <option value="de">German</option>
+                <option value="it">Italian</option>
+                <option value="pt">Portuguese</option>
+                <option value="nl">Dutch</option>
+                <option value="pl">Polish</option>
+                <option value="sv">Swedish</option>
+                <option value="tr">Turkish</option>
+                <option value="id">Indonesian</option>
+                <option value="ja">Japanese</option>
+                <option value="zh">Chinese</option>
+                <option value="ko">Korean</option>
+                <option value="ar">Arabic</option>
+                <option value="hi">Hindi</option>
+                <option value="ru">Russian</option>
+              </select>
+            </div>
+
+            <!-- Voice + preview -->
+            <div class="props-sec" style="flex:1">
+              <div class="props-lbl">Voice <span style="font-size:10px;color:var(--text-muted)">(Edge TTS — 300+ voices, free)</span></div>
+              <div style="display:flex;gap:6px">
+                <select id="av-voice-select"
+                  style="flex:1;background:var(--bg-input);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:6px 8px;font-size:12px">
+                </select>
+                <button class="tb-btn" id="av-preview-voice-btn" title="Preview voice" style="flex-shrink:0;white-space:nowrap">
+                  ▶ Preview
+                </button>
+              </div>
+              <audio id="av-voice-preview" style="display:none;width:100%;height:28px;margin-top:6px" controls></audio>
+            </div>
+          </div>
+        </div>
+
+        <!-- ── BATCH MODE ──────────────────────────────────────── -->
+        <div id="av-batch-section" class="hidden">
+          <div id="av-batch-entries"
+               style="display:flex;flex-direction:column;gap:8px;max-height:260px;overflow-y:auto;padding-right:2px">
+            <!-- Entry cards injected by JS -->
+          </div>
+          <button id="av-batch-add-btn" class="tb-btn"
+            style="width:100%;margin-top:8px;font-size:11px;border-style:dashed;color:var(--text-muted)">
+            + Add Entry
+          </button>
+        </div>
+
+        <!-- Motion style (shown only for SadTalker) -->
+        <div id="av-motion-style-row" class="props-sec hidden" style="margin-top:4px">
+          <div class="props-lbl">Head Motion Intensity</div>
+          <div style="display:flex;gap:14px;margin-top:6px">
+            <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
+              <input type="radio" name="av-motion" value="subtle">
+              <span>Subtle</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
+              <input type="radio" name="av-motion" value="moderate" checked>
+              <span>Moderate</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
+              <input type="radio" name="av-motion" value="expressive">
+              <span>Expressive</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Background removal on output -->
+        <div style="margin-top:8px;background:var(--bg-input);border:1px solid var(--border);border-radius:5px;padding:8px 10px">
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
+            <input type="checkbox" id="av-remove-bg">
+            <span>
+              <strong>Remove background</strong> from output
+              <span style="font-size:10px;color:var(--text-muted);margin-left:4px">(applied after generation — slow on long videos)</span>
+            </span>
+          </label>
+          <div id="av-bg-options" class="hidden" style="margin-top:8px;padding-left:22px">
+            <div style="display:flex;gap:16px;flex-wrap:wrap">
+              <label style="font-size:11px;cursor:pointer;display:flex;align-items:center;gap:4px">
+                <input type="radio" name="av-bg-mode" value="transparent" checked>
+                Transparent (WebM)
+              </label>
+              <label style="font-size:11px;cursor:pointer;display:flex;align-items:center;gap:4px">
+                <input type="radio" name="av-bg-mode" value="color">
+                Color fill
+              </label>
+            </div>
+            <div id="av-bg-color-row" class="hidden"
+                 style="display:flex;align-items:center;gap:8px;margin-top:6px">
+              <span style="font-size:11px;color:var(--text-muted)">Fill:</span>
+              <input type="color" id="av-bg-fill-color" value="#00ff00"
+                style="width:36px;height:24px;padding:0;border:1px solid var(--border);border-radius:3px;cursor:pointer">
+              <div id="av-bg-color-swatch"
+                style="width:24px;height:24px;border-radius:3px;border:1px solid var(--border);background:#00ff00"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="av-progress-area" class="hidden" style="margin:12px 0 0">
+          <div id="av-progress-bar" style="background:var(--bg-input);border-radius:4px;height:8px;overflow:hidden;margin-bottom:6px">
+            <div id="av-progress-fill" style="height:100%;background:var(--accent);width:0%;transition:width .4s ease"></div>
+          </div>
+          <div id="av-status-msg" style="font-size:11px;color:var(--text-muted)"></div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:14px">
+          <button class="tb-btn" id="av-step2-back">← Back</button>
+          <button class="tb-btn accent" id="av-generate-btn" style="flex:1">🤖 Generate Avatar</button>
+          <button class="tb-btn hidden" id="av-cancel-btn"
+            style="color:var(--danger);border-color:var(--danger)">Cancel</button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- Long Video → Shorts Modal -->
+<div id="modal-shorts" class="modal hidden">
+  <div class="modal-box" style="max-width:560px">
+    <div class="modal-hdr">
+      ✂ Video → Shorts
+      <button class="modal-x" data-close="modal-shorts">✕</button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px">
+        Analyze a long video for highlights using audio energy + scene changes.
+        Select which segments to keep and export as individual clips.
+      </p>
+
+      <div class="props-sec">
+        <div class="props-lbl">Source Video</div>
+        <div id="sh-source-info" style="font-size:11px;color:var(--text-muted);margin-bottom:6px">
+          Select a video clip on the timeline first.
+        </div>
+      </div>
+
+      <div class="props-sec">
+        <div class="props-lbl">Target duration per short</div>
+        <div class="props-row" style="gap:8px;align-items:center">
+          <input class="props-input" id="sh-target-dur" type="number" min="15" max="180" step="5" value="60" style="width:70px" />
+          <span style="font-size:12px;color:var(--text-muted)">seconds</span>
+        </div>
+      </div>
+      <div class="props-sec">
+        <div class="props-lbl">Minimum highlight score (0–1)</div>
+        <div class="props-row" style="gap:8px;align-items:center">
+          <input class="props-range" id="sh-min-score" type="range" min="0" max="1" step="0.05" value="0.4" style="flex:1" />
+          <span id="sh-min-score-val" style="font-size:11px;color:var(--text-muted);min-width:26px">0.4</span>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:4px">
+        <button class="tb-btn accent" id="sh-analyze-btn" style="flex:1">🔍 Analyze Video</button>
+        <button class="tb-btn hidden" id="sh-cancel-btn"
+          style="color:var(--danger);border-color:var(--danger)">Cancel</button>
+      </div>
+
+      <div id="sh-progress-area" class="hidden" style="margin:12px 0 0">
+        <div id="sh-progress-bar" style="background:var(--bg-input);border-radius:4px;height:8px;overflow:hidden;margin-bottom:6px">
+          <div id="sh-progress-fill" style="height:100%;background:var(--accent);width:0%;transition:width .4s ease"></div>
+        </div>
+        <div id="sh-status-msg" style="font-size:11px;color:var(--text-muted)"></div>
+      </div>
+
+      <div id="sh-results" class="hidden" style="margin-top:14px">
+        <div class="props-lbl" style="margin-bottom:8px">Detected Highlights</div>
+        <div id="sh-segment-list" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto"></div>
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button class="tb-btn" id="sh-select-all" style="font-size:11px">Select All</button>
+          <button class="tb-btn" id="sh-select-none" style="font-size:11px">None</button>
+          <button class="tb-btn accent" id="sh-add-to-timeline" style="flex:1">Add Selected to Timeline</button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- ── Background Removal modal ────────────────────────────────────────── -->
+<div id="modal-bg-remove" class="modal hidden">
+  <div class="modal-box" style="max-width:520px">
+    <div class="modal-hdr">
+      🪄 AI Background Removal
+      <button class="modal-x" data-close="modal-bg-remove">✕</button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px">
+        Select a video or image. The AI removes the background using a local model — no API key needed.
+      </p>
+
+      <div class="props-sec">
+        <div class="props-lbl">Source Asset</div>
+        <div id="bgr-asset-list" class="ts-asset-list" style="max-height:160px;margin-top:6px"></div>
+      </div>
+
+      <div id="bgr-video-warn" class="hidden"
+           style="font-size:11px;color:#f0a500;background:rgba(240,165,0,.1);border:1px solid rgba(240,165,0,.3);
+                  border-radius:4px;padding:7px 10px;margin:8px 0 0">
+        ⚠ Video processing is slow (~5–15 s/frame on CPU). Short clips work best.
+      </div>
+
+      <div class="props-sec" style="margin-top:12px">
+        <div class="props-lbl">Output Mode</div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;cursor:pointer">
+            <input type="radio" name="bgr-mode" value="transparent" checked style="margin-top:2px">
+            <span>
+              <strong>Transparent</strong>
+              <span style="color:var(--text-muted);font-size:11px;display:block;margin-top:1px">
+                Saves as WebM with alpha channel — composite over any background
+              </span>
+            </span>
+          </label>
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;cursor:pointer">
+            <input type="radio" name="bgr-mode" value="color" style="margin-top:2px">
+            <span>
+              <strong>Replace with color</strong>
+              <span style="color:var(--text-muted);font-size:11px;display:block;margin-top:1px">
+                Fills background with a solid color (MP4/PNG output)
+              </span>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <div id="bgr-color-row" class="props-sec hidden" style="margin-top:10px">
+        <div class="props-lbl">Fill Color</div>
+        <div class="props-row" style="gap:8px;align-items:center;margin-top:6px">
+          <input type="color" id="bgr-fill-color" value="#00ff00"
+                 style="width:36px;height:28px;border:none;background:none;cursor:pointer;padding:0" />
+          <div id="bgr-color-swatch"
+               style="width:28px;height:28px;border-radius:4px;background:#00ff00;border:1px solid var(--border)"></div>
+          <span style="font-size:11px;color:var(--text-muted)">Green screen default — easy to key out later</span>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:16px">
+        <button class="tb-btn accent" id="bgr-run-btn" style="flex:1" disabled>🪄 Remove Background</button>
+        <button class="tb-btn hidden" id="bgr-cancel-btn"
+                style="color:var(--danger);border-color:var(--danger)">Cancel</button>
+      </div>
+
+      <div id="bgr-progress-area" class="hidden" style="margin:12px 0 0">
+        <div style="background:var(--bg-input);border-radius:4px;height:8px;overflow:hidden;margin-bottom:6px">
+          <div id="bgr-progress-fill"
+               style="height:100%;background:var(--accent);width:0%;transition:width .4s ease"></div>
+        </div>
+        <div id="bgr-status-msg" style="font-size:11px;color:var(--text-muted)"></div>
+      </div>
+
+    </div>
+  </div>
 </div>
 
 <!-- Scripts loaded in order: Fabric → GSAP → app (ES modules) -->
